@@ -833,6 +833,68 @@ When enabled, displays:
 - Goroutine counts
 - Runtime information
 
+## Auth Configuration
+
+Inbound API-key authentication for `/olla/*`. See [API Keys](auth.md) for the
+keys file, minting, and rotation.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `false` | Require a bearer key on every `/olla/*` request |
+| `keys_file` | string | `""` | Users/keys YAML (0600). Required when `enabled` |
+| `service_tokens_file` | string | `""` | Machine tokens for `/internal/*`, with scopes |
+| `realm` | string | `"olla"` | `WWW-Authenticate` realm on 401 |
+
+Example:
+
+```yaml
+auth:
+  enabled: true
+  keys_file: "/etc/olla/keys.yaml"
+  service_tokens_file: "/etc/olla/service-tokens.yaml"
+  realm: "olla"
+```
+
+A non-loopback `server.host` with `auth.enabled: false` is a **startup error**:
+an unauthenticated public proxy is an open capacity endpoint. Run
+`olla --security-report` to print the effective posture.
+
+## Dashboard Configuration
+
+The embedded read-only dashboard and the gate over the internal endpoints. See
+[Admin Dashboard](dashboard.md) and its "Operator login" section.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `true` | Register the `/internal/ui/` routes |
+| `access_policy.allowed_cidrs` | list | loopback | Network allowlist; must be non-empty when the dashboard is enabled |
+| `access_policy.allowed_hosts` | list | `["localhost"]` | Non-IP `Host` values accepted by the policy |
+| `auth.enabled` | bool | `false` | Password login for the dashboard and the gated internal endpoints |
+| `auth.password_hash` | string | `""` | `pbkdf2-sha256$…` from `olla --hash-password` |
+| `auth.session_secret` / `auth.session_secret_file` | string | `""` | ≥32-byte cookie signing secret (one of the two) |
+| `auth.session_ttl` | duration | `12h` | Absolute session lifetime |
+| `auth.secure_cookie` | bool | `true` | Set the `Secure` flag and the `__Host-` cookie name |
+| `auth.login_rate_limit` | int | `5` | Login attempts per minute per IP, before the password KDF |
+
+With `auth.enabled`, a session is required for `/internal/ui/*`,
+`/internal/status*`, `/internal/stats/*` and `/internal/process`;
+`/internal/health`, the login page and `/version` stay open, and
+`/internal/metrics` needs a `metrics` service token once
+`auth.service_tokens_file` is configured.
+
+## Usage Log Configuration
+
+Per-request token accounting written to JSONL. See [Usage Log](usage.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `false` | Record one line per completed proxied request |
+| `dir` | string | `"./usage"` | Day files, summary and markers (created 0700) |
+| `instance` | string | `"olla"` | Stamped on every record |
+| `retention_days` | int | `14` | Raw day files kept; summaries are kept forever (0 keeps everything) |
+| `flush_interval` | duration | `5s` | Buffered-writer flush bound |
+| `summarize_on_start` | bool | `true` | Backfill a summary for any completed day missing one |
+
 ## Environment Variables
 
 Only the variables listed below are recognised. They are each hand-mapped in `internal/config/config.go`; arbitrary `OLLA_*` names are **not** auto-derived from YAML paths. Anything you set that isn't in this list will be silently ignored.

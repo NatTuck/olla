@@ -153,7 +153,12 @@ func (s *SessionAuth) Gate(next http.Handler, serviceTokens *auth.ServiceSource)
 // status/stats views, and the process view. /version is deliberately left open:
 // the session cookie is scoped to /internal, so a browser would never send it to
 // /version and gating it would 401 the operator. It exposes only build info.
-func isGatedPath(path string) bool {
+func isGatedPath(path string) bool { return GatedPath(path) }
+
+// GatedPath reports whether path requires a session once dashboard auth is on.
+// Exported so a test can assert the real route table: a new /internal/ route
+// must either be gated here or be on the deliberate public allowlist.
+func GatedPath(path string) bool {
 	switch {
 	case path == "/internal/ui" || strings.HasPrefix(path, "/internal/ui/"):
 		return true

@@ -135,6 +135,20 @@ func (k *KeySet) Names() []string {
 	return out
 }
 
+// Identity returns the identity for a key name. It is a linear scan over the
+// active keys, used by the security report; the request path looks up by token.
+func (k *KeySet) Identity(name string) (Identity, bool) {
+	if k == nil {
+		return Identity{}, false
+	}
+	for _, id := range k.byHash {
+		if id.Name == name {
+			return id, true
+		}
+	}
+	return Identity{}, false
+}
+
 // LoadKeySet reads keys.yaml. A missing file is an error when auth is enabled:
 // silently accepting no keys would turn an auth-enabled deployment into a locked
 // door with no key, which is confusing; silently accepting all keys would be a

@@ -80,12 +80,12 @@ func (a *Application) usageStatsHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeUsageJSON(w, usageResponse{
-		Enabled:     true,
-		GroupBy:     report.GroupBy,
-		From:        report.From,
-		To:          report.To,
-		Rows:        rows,
-		Totals:      usageRow{
+		Enabled: true,
+		GroupBy: report.GroupBy,
+		From:    report.From,
+		To:      report.To,
+		Rows:    rows,
+		Totals: usageRow{
 			Name:             report.Totals.Name,
 			Requests:         report.Totals.Requests,
 			Errors:           report.Totals.Errors,

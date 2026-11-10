@@ -92,7 +92,15 @@ func (a *APIKeyAuth) Wrap(next http.Handler) http.Handler {
 // /olla/ prefix covers /olla/proxy, /olla/{provider}, the unified model views
 // and the translator routes, so a new route is authenticated by default.
 func isProxyPath(p string) bool {
-	return p == "/olla" || strings.HasPrefix(p, "/olla/")
+	return ProxyPathAuthenticated(p)
+}
+
+// ProxyPathAuthenticated reports whether APIKeyAuth covers path. Exported so a
+// test can assert that every registered /olla/ route is behind the middleware:
+// a route added outside the prefix would silently be unauthenticated, and this
+// predicate is how that regression gets caught.
+func ProxyPathAuthenticated(path string) bool {
+	return path == "/olla" || strings.HasPrefix(path, "/olla/")
 }
 
 func (a *APIKeyAuth) handle(next http.Handler, w http.ResponseWriter, r *http.Request) {
