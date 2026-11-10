@@ -26,8 +26,9 @@ Olla already has (1) and (2-outbound) and (4-partial). This spec adds (2-inbound
 whole thing safe to expose on the public internet — for both the **API paths** and the **operator UI**.
 
 The design constraint that shapes everything: **HTTPS plus a bearer key is the only boundary.** No VPN, no
-network allowlist, no reverse-proxy IP filtering. The edge instance is reached from the internet, and the
-pool instance is reached from the edge instance over the public internet with nothing but TLS and a key.
+reverse-proxy IP filtering, and no network allowlist doing real work. The edge instance is reached from the
+internet, and the pool instance is reached from the edge instance over the public internet with nothing but
+TLS and a key.
 
 ---
 
@@ -70,6 +71,7 @@ pool instance is reached from the edge instance over the public internet with no
 | rate limiting | per-IP for **unauthenticated** requests, per-**key** for authenticated ones | behind a gateway every tenant shares one IP; per-IP limits would throttle the fleet |
 | routing headers | `proxy.routing_headers: off` by default in public deployments | `X-Olla-Endpoint`/`-Routing-*` leak fleet topology |
 | internal API gate | session **or** service token for all of `/internal/*` except health and login | closes the existing `dashboard.gate_internal_api` gap for real |
+| public exposure marker | `allowed_cidrs: ["0.0.0.0/0", "::/0"]` plus the public hostname in `allowed_hosts`, written explicitly | the access policy's non-empty requirement is kept unchanged; the explicit line is the "I am exposing this" marker and auth is the boundary (see §4 and README) |
 
 ---
 
@@ -84,8 +86,22 @@ https://olla.example.net/internal/...  → 127.0.0.1:40114   internals   — ses
 
 - Olla binds loopback; nginx terminates TLS. There is **no** `/internal/` block at nginx. The UI is
   expected to be reachable by the public and to defend itself.
-- `dashboard.access_policy.allowed_cidrs` remains available as optional defence-in-depth. It is **not**
-  the security boundary and the documentation says so.
+- `dashboard.access_policy` keeps its current shape: `allowed_cidrs` must be **non-empty** whenever the
+  dashboard is enabled (`AccessPolicyConfig.Validate`), and a request whose `Host` is a non-IP hostname must
+  appear in `allowed_hosts`. A public deployment therefore writes the two allow-everything entries and its
+  public hostname explicitly:
+
+  ```yaml
+  dashboard:
+    access_policy:
+      allowed_cidrs: ["0.0.0.0/0", "::/0"]
+      allowed_hosts: ["olla.example.net"]
+  ```
+
+  Those CIDRs are an "I am exposing this" marker, **not** a control — every request matches them, so the
+  session gate (or the API key on `/olla/*`) is the boundary. Narrowing them is only meaningful for a
+  listener that is not publicly reachable (loopback, VPN, firewalled host), where the network check does
+  real work. The same block is documented in `README.md` under "Setup for this fork".
 - The current vhosts use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, which lets a
   client prepend a spoofed address. Every public vhost must **overwrite**:
   `proxy_set_header X-Forwarded-For $remote_addr;`. Any control that reads a client IP depends on this.
@@ -391,8 +407,9 @@ The binary is flag-based (`main.go`); no subcommand framework is introduced.
 **errors** (startup refuses) for:
 
 1. `server.host` not loopback **and** `auth.enabled == false` — the proxy would be an open capacity endpoint.
-2. `dashboard.enabled` **and** `dashboard.auth.enabled == false` **and** no network allowlist — the dashboard
-   would be public and unauthenticated.
+2. `dashboard.enabled` **and** `dashboard.auth.enabled == false` **and** no network allowlist — unreachable in
+   practice, because `AccessPolicyConfig.Validate` already refuses an empty `allowed_cidrs`; kept as defence
+   in depth so a future relaxation of that rule cannot quietly open the dashboard.
 3. `dashboard.auth.enabled` **and** `secure_cookie == false` **and** the bind is not loopback.
 4. `dashboard.auth.enabled` **and** (`password_hash` empty or `session_secret` < 32 bytes).
 5. keys or service-token files not 0600, or containing a value that is not 64 hex characters.
@@ -508,13 +525,15 @@ no audit trail).
 ### Pre-exposure checklist
 
 1. `--security-report` reviewed and pasted into the deployment notes.
-2. `curl -i` every `/internal/*` route without credentials → 302/401, no data.
-3. `curl -i` every `/olla/*` route without a key → 401, no catalog.
-4. Login: wrong password ×N → rate limited; correct password → cookie with `Secure`, `HttpOnly`,
+2. Config carries the explicit exposure marker: `allowed_cidrs: ["0.0.0.0/0", "::/0"]` and the public
+   hostname in `allowed_hosts`; confirm `Host` is forwarded unchanged by nginx.
+3. `curl -i` every `/internal/*` route without credentials → 302/401, no data.
+4. `curl -i` every `/olla/*` route without a key → 401, no catalog.
+5. Login: wrong password ×N → rate limited; correct password → cookie with `Secure`, `HttpOnly`,
    `SameSite=Strict`; sign-out invalidates.
-5. `openssl s_client` → TLS version and HSTS header.
-6. Spoofed `X-Forwarded-For` does not change the client IP in the logs.
-7. Usage files appear with 0600 in a 0700 directory; summary appears after the day rolls (or after
+6. `openssl s_client` → TLS version and HSTS header.
+7. Spoofed `X-Forwarded-For` does not change the client IP in the logs.
+8. Usage files appear with 0600 in a 0700 directory; summary appears after the day rolls (or after
    `--usage-summarize`).
 
 ---
@@ -551,13 +570,8 @@ Each phase is PR-sized and independently upstreamable: nothing in this spec is s
 
 ## 13. Open questions
 
-1. **Empty `allowed_cidrs` semantics.** Today an empty list denies everything. For a public deployment the
-   auth gate is the boundary, so "empty means allow" is the semantically right default — but it silently
-   changes behaviour for anyone who set an empty list expecting deny. The alternative is to require an
-   explicit `allowed_cidrs: ["0.0.0.0/0", "::/0"]`, which makes exposure a visible line in the config.
-   Leaning: the explicit form.
-2. **`/internal/metrics` default.** Exempt (keeps existing scrapes working, leaks endpoint names) versus
+1. **`/internal/metrics` default.** Exempt (keeps existing scrapes working, leaks endpoint names) versus
    service-token-only (secure by default, breaks unscoped scrapers). The spec assumes service-token-only
    when `auth.enabled`, with a migration note.
-3. **mTLS now or later.** The spec keeps HTTPS + key as the baseline and documents mTLS as phase 6.
+2. **mTLS now or later.** The spec keeps HTTPS + key as the baseline and documents mTLS as phase 6.
    Deciding to do it up front changes the edge→pool configuration and certificate management.

@@ -10,6 +10,54 @@ apps).
 
 Forked from: https://github.com/thushan/olla
 
+## Setup for this fork
+
+This fork adds API-key auth, per-user usage logging, and an authenticated operator UI on top of upstream
+Olla. The design and the implementation plan live in
+[`docs/spec/public-with-auth-keys.md`](docs/spec/public-with-auth-keys.md).
+
+### Public deployment: write the two CIDRs
+
+The intended deployment here is **reachable from the public internet**, with HTTPS plus a bearer key (API
+paths) or a session (operator UI) as the only boundary. There is no network gate in front of the listener,
+and the embedded dashboard is expected to defend itself rather than be firewalled off.
+
+The dashboard's access policy still requires a non-empty CIDR allowlist, so a public deployment must write
+the two "allow everything" entries **explicitly**, together with the hostname nginx sends as `Host`:
+
+```yaml
+server:
+  host: "127.0.0.1"   # bind loopback; nginx terminates TLS and proxies to 127.0.0.1:40114
+  port: 40114
+
+dashboard:
+  enabled: true
+  access_policy:
+    # Explicit "expose this to the public internet" marker, not a control.
+    # The policy cannot be empty, and authentication is the actual boundary:
+    # every request matches 0.0.0.0/0, so the session gate (or the API key on
+    # /olla/*) is what authenticates the caller. Narrow these only if you also
+    # intend to restrict who can reach the listener at all.
+    allowed_cidrs:
+      - "0.0.0.0/0"
+      - "::/0"
+    # Required for any non-IP Host: a request whose Host is a hostname not
+    # listed here is rejected by the access policy before the session gate runs.
+    allowed_hosts:
+      - "olla.example.net"
+```
+
+Put the real hostname in `allowed_hosts`. An empty `allowed_hosts` is fine only when you browse the
+dashboard by IP literal, which is not the case behind a public vhost.
+
+### Trusted-network deployment
+
+If the listener is not publicly reachable (loopback, a VPN address, or a firewalled host), narrow
+`allowed_cidrs` to the actual client network instead — for example `["10.10.1.0/24"]` for a WireGuard
+peer — and keep `allowed_hosts` to whatever name you browse it by. That is the only mode where the network
+check is doing real work; on a public deployment it is a placeholder and the session/API-key gate carries
+the load.
+
 <div align="center">
     <img src="assets/images/banner.png" width="480" height="249" alt="Olla - Smart LLM Load Balancer & Proxy" />
   <p>
