@@ -334,9 +334,15 @@ func (h *RetryHandler) preserveRequestBody(r *http.Request) ([]byte, error) {
 	// Ask for a usage chunk on streaming requests, so the metrics extractor has
 	// token counts to record. Done once here, on the bytes every attempt is
 	// armed from, so retries forward the same transformed body.
-	if transformed := EnsureStreamUsage(bodyBytes); !bytes.Equal(transformed, bodyBytes) {
-		bodyBytes = transformed
-		r.ContentLength = int64(len(bodyBytes))
+	//
+	// Only on OpenAI-compatible streaming paths: stream_options is meaningless in
+	// an Anthropic Messages request, and the translator's passthrough route
+	// promises to forward the client's body verbatim.
+	if OpenAIStreamingPath(r.URL.Path) {
+		if transformed := EnsureStreamUsage(bodyBytes); !bytes.Equal(transformed, bodyBytes) {
+			bodyBytes = transformed
+			r.ContentLength = int64(len(bodyBytes))
+		}
 	}
 
 	// Recreate the body for the first attempt

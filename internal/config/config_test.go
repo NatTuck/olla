@@ -1650,11 +1650,54 @@ func TestValidateRefusesPublicBindWithoutAuth(t *testing.T) {
 		t.Fatal("expected an error for a non-loopback bind with auth disabled")
 	}
 
-	// Auth enabled makes the public bind legitimate.
+	// Auth alone is not enough: the dashboard password and a secure cookie are
+	// also mandatory once the instance is public.
 	cfg.Auth.Enabled = true
 	cfg.Auth.KeysFile = "/etc/olla/keys.yaml"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected an error for a public bind with the dashboard password disabled")
+	}
+
+	cfg.Dashboard.Auth.Enabled = true
+	cfg.Dashboard.Auth.PasswordHash = "pbkdf2-sha256$600000$c2FsdA$a2V5"
+	cfg.Dashboard.Auth.SessionSecret = "0123456789abcdef0123456789abcdef"
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("public bind with auth enabled should validate: %v", err)
+		t.Fatalf("fully protected public bind should validate: %v", err)
+	}
+
+	// A plain-HTTP cookie is refused on a public instance.
+	cfg.Dashboard.Auth.SecureCookie = false
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected an error for secure_cookie=false on a public instance")
+	}
+}
+
+func TestPubliclyExposedFromTheExposureMarker(t *testing.T) {
+	// The normal deployment binds loopback behind nginx; the documented marker is
+	// what declares exposure, and it must make the guardrails fire.
+	cfg := DefaultConfig()
+	cfg.Dashboard.AccessPolicy.AllowedCIDRs = []string{"0.0.0.0/0", "::/0"}
+	if !cfg.PubliclyExposed() {
+		t.Fatal("the 0.0.0.0/0 marker did not declare public exposure")
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a marked-public loopback bind without auth must not validate")
+	}
+
+	// server.public does the same for deployments without the dashboard.
+	cfg = DefaultConfig()
+	cfg.Dashboard.Enabled = false
+	cfg.Server.Public = true
+	if !cfg.PubliclyExposed() {
+		t.Fatal("server.public did not declare exposure")
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("server.public without auth must not validate")
+	}
+
+	// The shipped defaults stay quiet: loopback bind, loopback CIDRs.
+	if DefaultConfig().PubliclyExposed() {
+		t.Fatal("the default config must not be treated as public")
 	}
 }
 

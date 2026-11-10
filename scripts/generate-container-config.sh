@@ -21,6 +21,15 @@ if ! grep -q '^  keys_file: "/app/data/keys.yaml"$' config/docker.yaml; then
 	exit 1
 fi
 
+# A published port is public, and an unauthenticated dashboard on it exposes the
+# fleet inventory. Disable it in the image: enable it in your own config with a
+# dashboard.auth.password_hash if you want it.
+sed -i '/^dashboard:$/,/^  auth:/{s|^  enabled: true$|  enabled: false|}' config/docker.yaml
+if ! awk '/^dashboard:/{d=1} d&&/^  enabled: false$/{found=1} END{exit !found}' config/docker.yaml; then
+	echo "generate-container-config: dashboard disable rewrite did not apply - check the dashboard block in config/config.yaml" >&2
+	exit 1
+fi
+
 # update the header  from '# Olla Configuration (default)' to '# Olla Configuration (docker)'
 sed -i 's|# Olla Configuration (default)|# Olla Configuration (docker)|g' config/docker.yaml
 

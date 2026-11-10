@@ -87,6 +87,15 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 // routing rejection (#191) is honoured identically regardless of which route the
 // request came in on, instead of each handler drifting its own empty-endpoint handling.
 func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, endpoints []*domain.Endpoint, providerType string) {
+	// The key's provider allowlist is enforced here, at the one place every route
+	// funnels through, so a restricted key cannot reach another endpoint by
+	// choosing a different route (proxy, provider prefix, or translator).
+	var denied bool
+	endpoints, denied = a.authorizeProviders(w, r, pr, endpoints)
+	if denied {
+		return
+	}
+
 	if len(endpoints) == 0 {
 		a.writeNoRoutableEndpoints(w, r, pr, providerType)
 		return
@@ -116,6 +125,33 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 	pr.upstreamStatus = tracker.Status()
 	pr.captureStickyOutcome(ctx, r)
 	a.logRequestResult(pr, err)
+}
+
+// authorizeProviders filters the selected endpoints down to the ones the caller's
+// key may use, and refuses the request when none remain. A key with no
+// allowed_providers entry is unrestricted.
+// The second return value reports that the request was refused (the response has
+// already been written); an empty slice without denial means endpoint selection
+// produced nothing, which the caller answers with its usual 404/503.
+func (a *Application) authorizeProviders(w http.ResponseWriter, r *http.Request, pr *proxyRequest, endpoints []*domain.Endpoint) ([]*domain.Endpoint, bool) {
+	id, ok := auth.IdentityFrom(r.Context())
+	if !ok || len(id.AllowedProviders) == 0 {
+		return endpoints, false
+	}
+	allowed := make([]*domain.Endpoint, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if id.AllowsProvider(ep.Name) || id.AllowsProvider(string(ep.Type)) {
+			allowed = append(allowed, ep)
+		}
+	}
+	if len(allowed) == 0 {
+		pr.requestLogger.Warn("no endpoint is permitted for api key",
+			"key", id.Name, "allowed_providers", id.AllowedProviders,
+			"candidates", len(endpoints), "client_ip", pr.clientIP)
+		a.writeAuthError(w, http.StatusForbidden, "this api key is not permitted to use any of the selected providers")
+		return nil, true
+	}
+	return allowed, false
 }
 
 // writeNoRoutableEndpoints short-circuits a request when endpoint selection produced
@@ -218,21 +254,44 @@ func (a *Application) initializeProxyRequest(r *http.Request) *proxyRequest {
 // disallowed model costs a rejection rather than a backend call.
 func (a *Application) authorizeModel(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
 	id, ok := auth.IdentityFrom(r.Context())
-	if !ok || pr.model == "" || id.AllowsModel(pr.model) {
+	if !ok {
+		return true
+	}
+	if pr.model == "" {
+		// A key with a model allowlist must not be allowed to send a request whose
+		// model could not be determined (a body beyond the inspector's scan limit,
+		// or a body shape it does not understand): the backend would still run
+		// something, and it would not be the model that was authorised.
+		if len(id.AllowedModels) == 0 || (len(id.AllowedModels) == 1 && id.AllowedModels[0] == "*") {
+			return true
+		}
+		pr.requestLogger.Warn("model could not be determined for a key with a model allowlist; refusing",
+			"key", id.Name, "client_ip", pr.clientIP)
+		a.writeAuthError(w, http.StatusForbidden, "the request model could not be determined, and this api key is restricted to specific models")
+		return false
+	}
+	if id.AllowsModel(pr.model) {
 		return true
 	}
 	pr.requestLogger.Warn("model not allowed for api key",
 		"key", id.Name, "model", pr.model, "client_ip", pr.clientIP)
+	a.writeAuthError(w, http.StatusForbidden, "model "+pr.model+" is not permitted for this api key")
+	return false
+}
+
+// writeAuthError writes the OpenAI-shaped error body used by the authorisation
+// rejections, so a client sees the same shape as an auth failure.
+func (a *Application) writeAuthError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{
-			"message": "model " + pr.model + " is not permitted for this api key",
+			"message": message,
 			"type":    "invalid_request_error",
-			"code":    http.StatusForbidden,
+			"code":    status,
 		},
 	})
-	return false
 }
 
 func (a *Application) setupRequestContext(r *http.Request, stats *ports.RequestStats) (context.Context, *http.Request) {

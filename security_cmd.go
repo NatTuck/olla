@@ -14,11 +14,19 @@ import (
 // code. It answers "is this safe to expose?" without starting the server, so it
 // can be run against the real config file on the host that serves it.
 func runSecurityReport(cfg *config.Config, w io.Writer) int {
+	public := cfg.PubliclyExposed()
 	loopback := isLoopbackHost(cfg.Server.Host)
 	fmt.Fprintf(w, "Olla security report\n")
 	fmt.Fprintf(w, "====================\n\n")
 	fmt.Fprintf(w, "bind:              %s:%d (%s)\n", cfg.Server.Host, cfg.Server.Port,
 		map[bool]string{true: "loopback only", false: "reachable from other hosts"}[loopback])
+	fmt.Fprintf(w, "exposure:          %s\n", map[bool]string{
+		true:  "PUBLIC (server.public, non-loopback bind, or a 0.0.0.0/0 access policy)",
+		false: "not declared public",
+	}[public])
+
+	// Hard unsafe states: fail the report so it can gate a deployment.
+	unsafe := false
 
 	// Proxy API auth.
 	fmt.Fprintf(w, "\nproxy API (/olla/*)\n")
@@ -34,9 +42,9 @@ func runSecurityReport(cfg *config.Config, w io.Writer) int {
 		}
 	} else {
 		fmt.Fprintf(w, "  auth:            DISABLED\n")
-		if !loopback {
-			fmt.Fprintf(w, "  verdict:         UNSAFE: a non-loopback bind without auth is an open capacity endpoint\n")
-			return 1
+		if public {
+			fmt.Fprintf(w, "  verdict:         UNSAFE: a public instance without auth is an open capacity endpoint\n")
+			unsafe = true
 		}
 	}
 
@@ -51,18 +59,28 @@ func runSecurityReport(cfg *config.Config, w io.Writer) int {
 			fmt.Fprintf(w, "  password login:  enabled (secure_cookie=%v, ttl=%s, rate_limit=%d/min)\n",
 				cfg.Dashboard.Auth.SecureCookie, cfg.Dashboard.Auth.SessionTTL, cfg.Dashboard.Auth.LoginRateLimit)
 			fmt.Fprintf(w, "  gated:           /internal/ui/*, /internal/status*, /internal/stats/*, /internal/process\n")
-			fmt.Fprintf(w, "  public:          /internal/health, /internal/ui/login, /version, /internal/metrics%s\n",
-				map[bool]string{true: " (service token required)", false: " (OPEN: no service_tokens_file configured)"}[cfg.Auth.ServiceTokensFile != ""])
-			if !cfg.Dashboard.Auth.SecureCookie && !loopback {
-				fmt.Fprintf(w, "  verdict:         UNSAFE: secure_cookie is false on a non-loopback bind (the session cookie would travel in clear)\n")
+			metricsState := "service token required"
+			if cfg.Dashboard.Auth.AllowUnauthenticatedMetrics {
+				metricsState = "OPEN (allow_unauthenticated_metrics: true)"
+			}
+			fmt.Fprintf(w, "  public:          /internal/health, /internal/ui/login, /version, /internal/metrics (%s)\n", metricsState)
+			if !cfg.Dashboard.Auth.SecureCookie && public {
+				fmt.Fprintf(w, "  verdict:         UNSAFE: secure_cookie is false on a public instance (the session cookie would travel in clear)\n")
+				unsafe = true
+			}
+			if cfg.Dashboard.Auth.AllowUnauthenticatedMetrics && public {
+				fmt.Fprintf(w, "  verdict:         UNSAFE: /internal/metrics is open on a public instance (fleet inventory)\n")
+				unsafe = true
+			}
+			if !cfg.Dashboard.Auth.TrustProxyHeaders && public {
+				fmt.Fprintf(w, "  note:            trust_proxy_headers is false: the login rate limit is one global bucket behind nginx, so anyone can lock the operator out\n")
 			}
 		} else {
 			fmt.Fprintf(w, "  password login:  DISABLED (network policy only)\n")
-			fmt.Fprintf(w, "  verdict:         %s\n",
-				map[bool]string{
-					true:  "loopback only: acceptable",
-					false: "UNSAFE on a public host: the access policy cannot tell internet clients apart; enable dashboard.auth",
-				}[loopback])
+			if public {
+				fmt.Fprintf(w, "  verdict:         UNSAFE on a public instance: the access policy cannot tell internet clients apart; enable dashboard.auth\n")
+				unsafe = true
+			}
 		}
 	}
 	fmt.Fprintf(w, "  service tokens:  %s\n", presentOr(cfg.Auth.ServiceTokensFile))
@@ -77,11 +95,15 @@ func runSecurityReport(cfg *config.Config, w io.Writer) int {
 	}
 
 	fmt.Fprintf(w, "\n")
-	if loopback {
-		fmt.Fprintf(w, "verdict: loopback bind; expose it through a TLS-terminating reverse proxy\n")
+	if unsafe {
+		fmt.Fprintf(w, "verdict: UNSAFE - fix the findings above before exposing this instance\n")
+		return 1
+	}
+	if public {
+		fmt.Fprintf(w, "verdict: public; every /olla/* request needs a key and the dashboard needs its password\n")
 		return 0
 	}
-	fmt.Fprintf(w, "verdict: public bind; every /olla/* request needs a key and the dashboard needs its password\n")
+	fmt.Fprintf(w, "verdict: not declared public; a loopback bind behind nginx still needs the settings above\n")
 	return 0
 }
 

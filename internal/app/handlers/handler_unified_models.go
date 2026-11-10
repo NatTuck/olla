@@ -100,6 +100,9 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	// A key restricted to some models must not enumerate the rest of the fleet.
+	unifiedModels = filterModelsForIdentity(ctx, unifiedModels)
+
 	// Get converter for the requested format
 	modelConverter, err := a.converterFactory.GetConverter(format)
 	if err != nil {

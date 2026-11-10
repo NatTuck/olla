@@ -20,9 +20,13 @@ import (
 const (
 	SessionCookieName       = "olla_ui_session"
 	SecureSessionCookieName = "__Host-olla_ui_session"
-	// SessionCookiePath scopes the cookie to /internal: it is sent to the
-	// dashboard and the gated internal endpoints, and never to the proxy API.
-	SessionCookiePath = "/internal"
+	// SessionCookiePath must be "/" whenever the __Host- name is used: RFC
+	// 6265bis requires Path=/ for a __Host- cookie, and browsers (and curl)
+	// silently drop one that does not comply. A wider path costs nothing here -
+	// the gate is server-side, and Cookie is stripped before any request reaches
+	// an upstream backend - whereas a rejected cookie makes the documented
+	// secure_cookie:true login impossible.
+	SessionCookiePath = "/"
 )
 
 // SessionTTLDefault is how long a login lasts when config does not say.

@@ -3,6 +3,7 @@ package middleware
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -107,7 +108,7 @@ func (a *APIKeyAuth) handle(next http.Handler, w http.ResponseWriter, r *http.Re
 	// Credentials in a query string end up in access logs, proxy logs and
 	// Referer headers. Refuse them outright rather than accepting a leak.
 	q := r.URL.Query()
-	if q.Get("api_key") != "" || q.Get("key") != "" || q.Get("token") != "" {
+	if hasCredentialQuery(q) {
 		a.reject(w, r, http.StatusUnauthorized, "credentials must be sent in the Authorization header, not the query string")
 		return
 	}
@@ -195,6 +196,24 @@ func bearerToken(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
+}
+
+// credentialQueryParams are the query parameters refused as credential
+// carriers. A credential in a URL lands in access logs, proxy logs and Referer
+// headers, so the guard covers the common spellings rather than one.
+var credentialQueryParams = []string{
+	"api_key", "apikey", "api-key", "key", "token", "access_token",
+	"auth", "authorization", "bearer", "password",
+}
+
+// hasCredentialQuery reports whether the query string carries a credential.
+func hasCredentialQuery(q url.Values) bool {
+	for _, name := range credentialQueryParams {
+		if q.Get(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // reject writes the OpenAI-shaped error body clients expect and logs the

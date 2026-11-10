@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thushan/olla/internal/util"
+
 	"golang.org/x/time/rate"
 
 	"github.com/thushan/olla/internal/adapter/auth"
@@ -41,8 +43,13 @@ type SessionAuth struct {
 	signer         *auth.SessionSigner
 	secureCookie   bool
 	loginRateLimit int
-	log            logger.StyledLogger
-	version        string
+	// trustProxy / trustedCIDRs let the login rate limit key on the real client
+	// when the request arrives through a trusted reverse proxy.
+	trustProxy                  bool
+	trustedCIDRs                []*net.IPNet
+	allowUnauthenticatedMetrics bool
+	log                         logger.StyledLogger
+	version                     string
 
 	mu        sync.Mutex
 	limiters  map[string]*loginLimiter
@@ -57,7 +64,7 @@ type loginLimiter struct {
 // NewSessionAuth builds the login surface from config. It fails when auth is
 // enabled but the password hash or session secret is missing or malformed: a
 // half-configured login page is worse than a refused start.
-func NewSessionAuth(cfg config.DashboardAuthConfig, log logger.StyledLogger, version string) (*SessionAuth, error) {
+func NewSessionAuth(cfg config.DashboardAuthConfig, trustedCIDRs []*net.IPNet, log logger.StyledLogger, version string) (*SessionAuth, error) {
 	if !cfg.Enabled {
 		return nil, nil
 	}
@@ -73,13 +80,16 @@ func NewSessionAuth(cfg config.DashboardAuthConfig, log logger.StyledLogger, ver
 		limit = 5
 	}
 	return &SessionAuth{
-		passwordHash:   cfg.PasswordHash,
-		signer:         signer,
-		secureCookie:   cfg.SecureCookie,
-		loginRateLimit: limit,
-		log:            log,
-		version:        version,
-		limiters:       make(map[string]*loginLimiter),
+		passwordHash:                cfg.PasswordHash,
+		signer:                      signer,
+		secureCookie:                cfg.SecureCookie,
+		loginRateLimit:              limit,
+		trustProxy:                  cfg.TrustProxyHeaders,
+		trustedCIDRs:                trustedCIDRs,
+		allowUnauthenticatedMetrics: cfg.AllowUnauthenticatedMetrics,
+		log:                         log,
+		version:                     version,
+		limiters:                    make(map[string]*loginLimiter),
 	}, nil
 }
 
@@ -117,11 +127,14 @@ func (s *SessionAuth) Gate(next http.Handler, serviceTokens *auth.ServiceSource)
 
 		// Machine surfaces: a service token, or a session for a human.
 		if path == "/internal/metrics" {
-			if serviceTokens == nil {
+			// Metrics carry the fleet inventory (endpoint names, health, per-model
+			// counts). They are open only when the operator opts out explicitly, or
+			// when there is no service-token file at all and the opt-out is set.
+			if s.allowUnauthenticatedMetrics {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if s.hasServiceScope(r, serviceTokens, auth.ScopeMetrics) || s.hasSession(r) {
+			if serviceTokens != nil && (s.hasServiceScope(r, serviceTokens, auth.ScopeMetrics) || s.hasSession(r)) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -144,6 +157,15 @@ func (s *SessionAuth) Gate(next http.Handler, serviceTokens *auth.ServiceSource)
 		if s.hasSession(r) {
 			next.ServeHTTP(w, r)
 			return
+		}
+		// A status-scoped machine token may read the status and stats views (but
+		// not the dashboard UI, which is a browser surface, and not usage, which
+		// has its own scope).
+		if strings.HasPrefix(path, "/internal/status") || (strings.HasPrefix(path, "/internal/stats/") && path != "/internal/stats/usage") {
+			if s.hasServiceScope(r, serviceTokens, auth.ScopeStatus) {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		s.deny(w, r, "sign in to view this page")
 	})
@@ -333,13 +355,13 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-// clientIP returns the TCP peer's address; proxy headers are not trusted for a
-// rate limit (the dashboard's access policy sets that precedent).
-func clientIP(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
+// clientIP returns the address the login rate limit keys on. Proxy headers are
+// only consulted when the operator opted in and the TCP peer is a trusted proxy;
+// otherwise the peer's address is used. Behind nginx without the opt-in every
+// internet client shares one bucket, so six wrong passwords lock the operator
+// out - that is why the opt-in exists.
+func (s *SessionAuth) clientIP(r *http.Request) string {
+	return util.GetClientIP(r, s.trustProxy, s.trustedCIDRs)
 }
 
 // urlQueryEscape escapes a value for a query string without importing net/url
@@ -473,7 +495,7 @@ func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) 
 		s.renderLogin(w, r, http.StatusForbidden, "cross-origin sign-in is not allowed")
 		return
 	}
-	if !s.allowAttempt(clientIP(r)) {
+	if !s.allowAttempt(s.clientIP(r)) {
 		s.renderLogin(w, r, http.StatusTooManyRequests, "too many attempts; try again in a minute")
 		return
 	}
@@ -494,7 +516,7 @@ func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) 
 	}
 	if !ok {
 		if s.log != nil {
-			s.log.Warn("dashboard auth: failed sign-in", "client_ip", clientIP(r))
+			s.log.Warn("dashboard auth: failed sign-in", "client_ip", s.clientIP(r))
 		}
 		s.renderLogin(w, r, http.StatusUnauthorized, "invalid password")
 		return
@@ -507,7 +529,7 @@ func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.log != nil {
-		s.log.Info("dashboard auth: operator signed in", "client_ip", clientIP(r))
+		s.log.Info("dashboard auth: operator signed in", "client_ip", s.clientIP(r))
 	}
 	target := safeNext(r.FormValue("next"))
 	if target == "" {
@@ -518,6 +540,14 @@ func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) 
 
 // handleLogout clears the session cookie.
 func (s *SessionAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
+	// The route registry is keyed by path (the mux does not filter methods), so
+	// without this a cross-site <img src=".../internal/ui/logout"> would sign the
+	// operator out.
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if !sameOrigin(r) {
 		http.Error(w, "cross-origin sign-out is not allowed", http.StatusForbidden)
 		return

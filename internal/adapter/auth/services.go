@@ -106,6 +106,8 @@ func LoadServiceSet(path string) (*ServiceSet, error) {
 // mtime-based reload as KeySource.
 type ServiceSource struct {
 	path string
+	// log receives reload errors; see KeySource.SetLogger.
+	log Logger
 
 	mu       sync.RWMutex
 	set      *ServiceSet
@@ -122,6 +124,16 @@ func NewServiceSource(path string) (*ServiceSource, error) {
 		return nil, err
 	}
 	return &ServiceSource{path: path, set: set, modTime: mtime, size: size}, nil
+}
+
+// SetLogger wires in the logger used for reload errors.
+func (s *ServiceSource) SetLogger(log Logger) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.log = log
+	s.mu.Unlock()
 }
 
 // Current returns the active service-token set, reloading on change.
@@ -148,6 +160,9 @@ func (s *ServiceSource) Current() *ServiceSet {
 	}
 	next, mtime, sz, err := loadServicesWithStat(s.path)
 	if err != nil {
+		if err.Error() != s.lastErr && s.log != nil {
+			s.log.Error("auth: service tokens file reload failed; previous tokens stay in force", "path", s.path, "error", err)
+		}
 		s.lastErr = err.Error()
 		return s.set
 	}

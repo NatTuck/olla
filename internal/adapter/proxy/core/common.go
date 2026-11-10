@@ -191,6 +191,10 @@ var responseHeaderStripList = []string{
 	constants.HeaderXAPIKey,
 	constants.HeaderXAuthToken,
 	"Set-Cookie",
+	// Upstream fingerprinting: the spec's public-API hardening strips these so a
+	// client cannot learn which backend (and which version) served it.
+	"Server",
+	"X-Powered-By",
 }
 
 // CopyResponseHeaders copies upstream response headers to the client, filtering

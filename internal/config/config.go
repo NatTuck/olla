@@ -273,16 +273,46 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("auth config invalid: %w", err)
 	}
 
-	// A non-loopback bind without API-key auth is an open capacity endpoint: any
-	// caller can spend the fleet's GPU time and enumerate its models. Refusing to
-	// start is the only safe reading; bind loopback (behind nginx) or enable auth.
-	// An empty Host means the default (localhost) and is left alone so a
-	// hand-built config in a test or a programmatic caller is unaffected.
-	if !c.Auth.Enabled && c.Server.Host != "" && !isLoopbackHost(c.Server.Host) {
-		return fmt.Errorf("auth.enabled must be true when server.host is %q (not loopback): the proxy would be an open capacity endpoint; bind 127.0.0.1 behind nginx or enable auth with a keys file", c.Server.Host)
+	// Public exposure makes auth mandatory. "Public" is derived from effective
+	// exposure, not just the bind address: the normal deployment for this fork
+	// binds loopback and lets nginx expose it, so a loopback bind alone must not
+	// silence the guardrail. Exposure is inferred from the documented marker (the
+	// dashboard access policy allowing 0.0.0.0/0 or ::/0), from an explicit
+	// server.public, or from a non-loopback bind.
+	if c.PubliclyExposed() {
+		if !c.Auth.Enabled {
+			return fmt.Errorf("auth.enabled must be true for a publicly exposed instance: the proxy would be an open capacity endpoint (exposure comes from server.public, a non-loopback server.host, or a 0.0.0.0/0 entry in dashboard.access_policy.allowed_cidrs)")
+		}
+		if c.Dashboard.Enabled && !c.Dashboard.Auth.Enabled {
+			return errors.New("dashboard.auth.enabled must be true for a publicly exposed instance: the dashboard's network policy cannot tell internet clients apart, so its password is the boundary")
+		}
+		if c.Dashboard.Auth.Enabled && !c.Dashboard.Auth.SecureCookie {
+			return errors.New("dashboard.auth.secure_cookie must be true for a publicly exposed instance: the session cookie would travel in clear")
+		}
 	}
 
 	return nil
+}
+
+// PubliclyExposed reports whether this configuration is intended to be reachable
+// from the internet. It is the input to every "refuse to start" guardrail, so it
+// errs towards true: a false negative silently disables all of them.
+func (c *Config) PubliclyExposed() bool {
+	if c.Server.Public {
+		return true
+	}
+	if c.Server.Host != "" && !isLoopbackHost(c.Server.Host) {
+		return true
+	}
+	// The documented "I am exposing this" marker: an access policy that admits
+	// the whole internet is a declaration of public exposure, not a control.
+	for _, cidr := range c.Dashboard.AccessPolicy.AllowedCIDRs {
+		switch strings.TrimSpace(cidr) {
+		case "0.0.0.0/0", "::/0", "0.0.0.0/0 ", "::/0 ":
+			return true
+		}
+	}
+	return false
 }
 
 // isLoopbackHost reports whether host addresses only the loopback interface.

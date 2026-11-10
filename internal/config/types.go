@@ -161,7 +161,13 @@ type CorsConfig struct {
 
 // ServerConfig holds HTTP server configuration
 type ServerConfig struct {
-	Host              string              `yaml:"host"`
+	Host string `yaml:"host"`
+	// Public declares that the listener is reachable from the internet through a
+	// reverse proxy (the normal deployment for this fork: bind loopback, nginx
+	// terminates TLS). It makes the public-exposure guardrails fire even though
+	// the bind is loopback. Also inferred when the dashboard access policy allows
+	// 0.0.0.0/0 or ::/0.
+	Public            bool                `yaml:"public"`
 	Cors              CorsConfig          `yaml:"cors"`
 	RateLimits        ServerRateLimits    `yaml:"rate_limits"`
 	RequestLimits     ServerRequestLimits `yaml:"request_limits"`
@@ -253,9 +259,24 @@ type DashboardAuthConfig struct {
 	// true behind TLS; it must be false only for plain-HTTP local development.
 	SecureCookie bool `yaml:"secure_cookie"`
 
-	// LoginRateLimit is the per-IP attempts-per-minute budget for the login
-	// form, applied before the password KDF. Defaults to 5.
+	// LoginRateLimit is the attempts-per-minute budget for the login form,
+	// applied before the password KDF. Defaults to 5. Behind a reverse proxy,
+	// set TrustProxyHeaders so the budget is per real client rather than one
+	// bucket shared by the whole internet (which lets anyone lock the operator
+	// out).
 	LoginRateLimit int `yaml:"login_rate_limit"`
+
+	// TrustProxyHeaders makes the login rate limit key on X-Forwarded-For when
+	// the TCP peer is in server.rate_limits.trusted_proxy_cidrs. Only enable it
+	// behind a proxy that overwrites the header
+	// (`proxy_set_header X-Forwarded-For $remote_addr;`), never appends to it.
+	TrustProxyHeaders bool `yaml:"trust_proxy_headers"`
+
+	// AllowUnauthenticatedMetrics keeps /internal/metrics readable without a
+	// service token while dashboard auth is on. Default false: metrics expose
+	// endpoint names, health and per-model counts, which is fleet inventory an
+	// anonymous internet client should not get.
+	AllowUnauthenticatedMetrics bool `yaml:"allow_unauthenticated_metrics"`
 }
 
 // Validate checks the dashboard login's settings. Disabled auth validates clean.

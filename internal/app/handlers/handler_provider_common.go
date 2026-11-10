@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/thushan/olla/internal/adapter/auth"
 	"net/http"
 
 	"github.com/thushan/olla/internal/adapter/registry"
@@ -239,7 +241,25 @@ func (a *Application) getProviderModels(ctx context.Context, providerType string
 		return nil, fmt.Errorf("failed to filter models by provider: %w", err)
 	}
 
-	return providerModels, nil
+	// A key with a model allowlist sees only its own models. Without this the
+	// catalogue is a tenant-to-tenant map of the fleet.
+	return filterModelsForIdentity(ctx, providerModels), nil
+}
+
+// filterModelsForIdentity drops models the caller's key may not use. An
+// unauthenticated or unrestricted caller sees everything.
+func filterModelsForIdentity(ctx context.Context, models []*domain.UnifiedModel) []*domain.UnifiedModel {
+	id, ok := auth.IdentityFrom(ctx)
+	if !ok || len(id.AllowedModels) == 0 {
+		return models
+	}
+	out := make([]*domain.UnifiedModel, 0, len(models))
+	for _, m := range models {
+		if id.AllowsModel(m.ID) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // convertModelsToProviderFormat handles the final transformation step for model listings,

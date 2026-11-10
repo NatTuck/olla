@@ -122,6 +122,9 @@ func TestProxyConfiguration_RealChain_OllaGetsEngineBufferDefault(t *testing.T) 
 		generated = strings.Replace(generated, `  enabled: false
   keys_file: ""            # e.g. /etc/olla/keys.yaml`, `  enabled: true
   keys_file: "/app/data/keys.yaml"`, 1)
+		// A published port is public, so the generator also disables the
+		// unauthenticated dashboard in the image.
+		generated = strings.Replace(generated, "dashboard:\n  enabled: true", "dashboard:\n  enabled: false", 1)
 
 		path := filepath.Join(t.TempDir(), "docker.yaml")
 		if err := os.WriteFile(path, []byte(generated), 0o600); err != nil {

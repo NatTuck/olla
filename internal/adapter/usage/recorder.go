@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -126,12 +127,22 @@ func New(opts Options) (Recorder, error) {
 	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("usage: create dir %s: %w", opts.Dir, err)
 	}
+	// A group/other-writable usage directory lets a local user replace the day
+	// files with symlinks (or read other tenants' rows), so refuse it.
+	if info, err := os.Stat(opts.Dir); err == nil {
+		if mode := info.Mode().Perm(); mode&0o022 != 0 {
+			return nil, fmt.Errorf("usage: %s has mode %04o; it must not be group- or world-writable (chmod 700)", opts.Dir, mode)
+		}
+	}
 	r := &jsonlRecorder{
 		opts:     opts,
 		now:      now,
 		counters: make(map[string]*Counters),
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
+	}
+	if opts.RetentionDays <= 0 && opts.Logger != nil {
+		opts.Logger.Warn("usage: retention_days is 0; raw day files are kept forever (about 250 bytes per request)")
 	}
 	if err := r.openDay(dayString(now())); err != nil {
 		return nil, err
@@ -241,7 +252,8 @@ func (r *jsonlRecorder) Close() error {
 // daily counters, which belong to the day being left behind.
 func (r *jsonlRecorder) openDay(day string) error {
 	path := filepath.Join(r.opts.Dir, rawFileName(day))
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// O_NOFOLLOW: never append through a symlink planted in the usage directory.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("usage: open %s: %w", path, err)
 	}
@@ -287,6 +299,10 @@ func (r *jsonlRecorder) flushLoop() {
 	defer close(r.done)
 	t := time.NewTicker(r.opts.FlushInterval)
 	defer t.Stop()
+	// Sweep from the flush loop as well as from rotation: a process that never
+	// crosses midnight with traffic would otherwise never remove expired files.
+	sweep := time.NewTicker(time.Hour)
+	defer sweep.Stop()
 	for {
 		select {
 		case <-t.C:
@@ -295,6 +311,8 @@ func (r *jsonlRecorder) flushLoop() {
 				r.logErrLocked(err)
 				r.mu.Unlock()
 			}
+		case <-sweep.C:
+			Sweep(r.opts.Dir, r.opts.RetentionDays, r.now(), r.opts.Logger)
 		case <-r.stop:
 			return
 		}

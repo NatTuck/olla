@@ -1,6 +1,12 @@
 # Olla Configuration (default)
 server:
   host: "localhost" # Use 0.0.0.0 to bind to all interfaces (so it's accessible externally)
+  # Declares that this instance is reachable from the internet through a reverse
+  # proxy (the normal deployment: bind loopback, nginx terminates TLS). Public
+  # exposure makes auth and the dashboard password mandatory. It is also inferred
+  # from a non-loopback host, or from a 0.0.0.0/0 entry in
+  # dashboard.access_policy.allowed_cidrs.
+  public: false
   port: 40114 # default port for Olla - 4-OLLA
   read_timeout: 30s
   read_header_timeout: 10s # max time to read request headers; guards against Slowloris, 10s suits any legitimate client
@@ -282,6 +288,15 @@ dashboard:
     session_ttl: 12h
     secure_cookie: true
     login_rate_limit: 5
+    # Behind a reverse proxy, key the login rate limit on X-Forwarded-For (only
+    # when the peer is in server.rate_limits.trusted_proxy_cidrs, and only if the
+    # proxy overwrites that header). Without it every internet client shares one
+    # bucket, so anyone can lock the operator out with a few wrong passwords.
+    trust_proxy_headers: false
+    # /internal/metrics exposes endpoint names, health and per-model counts. It
+    # requires a metrics-scoped service token when auth is on; set this only if
+    # you really want it world-readable.
+    allow_unauthenticated_metrics: false
 
   # gate_internal_api is reserved for a future release and is inert today:
   # setting it true has no effect (Olla logs a warning at startup if set).

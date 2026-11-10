@@ -575,3 +575,39 @@ Each phase is PR-sized and independently upstreamable: nothing in this spec is s
    when `auth.enabled`, with a migration note.
 2. **mTLS now or later.** The spec keeps HTTPS + key as the baseline and documents mTLS as phase 6.
    Deciding to do it up front changes the edge→pool configuration and certificate management.
+
+---
+
+## 14. Audit outcomes
+
+An independent security audit was run against this branch under the stated
+deployment assumption (public internet, HTTPS + API key + dashboard password as
+the only protections). Its findings and their disposition:
+
+| # | finding | disposition |
+|---|---|---|
+| F1 | the Anthropic translator routes skipped the model allowlist | **fixed**: `authorizeModel` is called on the translation path |
+| F2 | a body over 1 MiB with a duplicate top-level `model` authorised one model and ran another; an undeterminable model was allowed | **fixed**: the large-body scan is last-wins (matching backends), and a restricted key is refused when its model cannot be determined |
+| F3 | the `__Host-` cookie was set with `Path=/internal`, which browsers discard — `secure_cookie: true` could not log in | **fixed**: the cookie path is `/` in that mode |
+| F4 | every guardrail keyed off the bind address, which is loopback in the intended deployment, so they never fired | **fixed**: exposure is derived from `server.public`, a non-loopback bind, or the `0.0.0.0/0` marker; `Validate` and `--security-report` refuse an unprotected public instance |
+| F5 | `/internal/metrics` was world-readable when no service tokens were configured | **fixed**: metrics require a metrics-scoped token (or session) by default, with `allow_unauthenticated_metrics` as an explicit opt-out |
+| F6 | `allowed_providers` was documented and never enforced | **fixed**: endpoints are filtered by the key's provider allowlist at dispatch |
+| F7 | the login rate limiter was one global bucket behind nginx (operator lockout) | **fixed**: `trust_proxy_headers` keys it on the real client; the docs require nginx to overwrite `X-Forwarded-For` |
+| F8 | a client could send `include_usage: false` and evade `tokens_per_day` | **fixed**: the flag is forced on |
+| F9 | `stream_options` was injected into Anthropic passthrough bodies | **fixed**: injection is limited to OpenAI chat/completions paths |
+| F10 | an inline `session_secret` lets a local user forge a session | **mitigated**: docs recommend `session_secret_file`; a loose mode on that file is a startup error |
+| F11 | a failed keys-file reload kept revoked keys valid silently | **fixed**: reload errors are logged |
+| F12 | model catalogue listings ignored `allowed_models` | **fixed**: listings are filtered by the key's allowlist |
+| F13 | `GET /internal/ui/logout` signed the operator out | **fixed**: non-POST answers 405 |
+| F14 | the upstream `Server` header reached the client | **fixed**: stripped |
+| F15 | the `status` service-token scope did nothing | **fixed**: it grants `/internal/status*` and `/internal/stats/*` |
+| F16 | the route-auth test was predicate-only and passed for unknown surfaces | **strengthened**: any route outside `/olla/*`, `/internal/*` or `/version` now fails |
+| F17 | no file-permission checks | **mitigated**: secret file 0600 enforced, keys/tokens warned, usage dir refuses group/other-writable and day files are opened `O_NOFOLLOW` |
+| F18 | no size bound; `retention_days: 0` silently kept everything | **mitigated**: startup warning, and the sweep also runs hourly rather than only on rotation |
+| F19 | the query-string credential guard covered three names | **fixed**: broadened to the common spellings |
+| F20 | the SSE fallback could parse a non-SSE error body as usage | **fixed**: the buffer must start with `data:`/`event:` |
+| F21 | allowlist matching was case-sensitive while the inspector lowercases | **fixed**: matching is case-insensitive |
+
+Deferred, and still open: `proxy.routing_headers` (the `X-Olla-*` topology headers
+are always emitted), a live-stack route-auth test, and the optional mTLS hardening
+for the edge→pool hop.

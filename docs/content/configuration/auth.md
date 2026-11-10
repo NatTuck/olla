@@ -33,8 +33,8 @@ users:
 |---|---|
 | `name` | identity recorded in the usage log and in rejection logs. Never the token. |
 | `key_sha256` | lowercase hex sha256 of the bearer token. **Only the hash is stored.** |
-| `allowed_models` | exact names, `*`, or a prefix pattern like `kimi/*`. Empty/`*` allows everything. |
-| `allowed_providers` | endpoint names or types the key may be routed to. |
+| `allowed_models` | exact names, `*`, or a prefix pattern like `kimi/*`. Empty/`*` allows everything. Case-insensitive. Enforced on the OpenAI routes **and** the Anthropic translator routes; a key with an allowlist is refused when the request's model cannot be determined. |
+| `allowed_providers` | endpoint names or types the key may be routed to. Enforced on every route at endpoint selection; a key restricted to providers it cannot reach is refused with 403. |
 | `max_concurrent` | in-flight request cap; over-cap callers get `429` immediately. |
 | `requests_per_minute` | token-bucket rate; burst is one minute's quota. |
 | `tokens_per_day` | daily token quota, checked against the usage log's counter. |
@@ -70,6 +70,9 @@ unauthenticated caller cannot make Olla buffer a request. A credential in the
 query string (`?api_key=`, `?key=`, `?token=`) is rejected outright: it would end
 up in access logs and `Referer` headers.
 
+Model catalogue listings (`/olla/models`, `/olla/{provider}/v1/models`) are filtered to
+the key's allowlist, so a restricted key cannot enumerate the fleet.
+
 Rejections are OpenAI-shaped so existing clients parse them:
 
 ```json
@@ -90,6 +93,13 @@ responses carry `Cache-Control: no-store`.
   remainder of the day after a restart. The durable record is the usage summary.
   A quota with usage logging disabled is not enforced (there is nothing to count).
 
+### Streaming and quotas
+
+A streamed response only reports tokens when the request asks for a usage chunk. Olla
+forces `stream_options.include_usage` on OpenAI-compatible streaming requests, overriding
+an explicit `false`, so a client cannot suppress the usage record and evade
+`tokens_per_day`. Anthropic-format requests are forwarded verbatim and are not modified.
+
 ## Service tokens
 
 Machines that read `/internal/*` (Prometheus scraping, a consumer fetching usage)
@@ -106,14 +116,25 @@ tokens:
 ```
 
 Scopes are `metrics`, `usage`, `status` (or `*`). A `metrics` token cannot read
-usage and vice versa.
+usage and vice versa; a `status` token can read `/internal/status*` and
+`/internal/stats/*` but not the dashboard UI.
+
+`/internal/metrics` requires a `metrics`-scoped token (or a session) whenever dashboard
+auth is on. Set `dashboard.auth.allow_unauthenticated_metrics: true` only if you accept
+that endpoint names, health and per-model counts are world-readable.
 
 ## Security notes
 
 - Bind loopback and terminate TLS in nginx. The key is the only boundary, so it
   must not travel over plain HTTP.
-- The keys file must be mode 0600 and root-owned; it contains hashes, which are
-  credential-equivalent for an offline guesser only if the token is weak — mint
-  tokens with `--generate-key` (32 random bytes) rather than inventing them.
+- Credential files must be mode 0600. A loose `keys.yaml`/`service-tokens.yaml` mode is
+  logged as a warning; a loose `dashboard.auth.session_secret_file` is a **startup
+  error** (a readable secret is a forgeable operator session). Prefer
+  `session_secret_file` over an inline `session_secret`, which sits in `config.yaml`.
+- The keys file contains hashes, which are credential-equivalent for an offline guesser
+  only if the token is weak — mint tokens with `--generate-key` (32 random bytes).
 - A leaked key is bounded by its allowlist, rate, concurrency and quota. Give the
   edge→pool hop a key with a quota and a model allowlist rather than `*`.
+- Credentials in a query string are refused for the common spellings (`api_key`,
+  `apikey`, `api-key`, `key`, `token`, `access_token`, `auth`, `authorization`,
+  `bearer`, `password`).

@@ -201,7 +201,18 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	var sessionAuth *dashboard.SessionAuth
 	var serviceTokens *auth.ServiceSource
 	if s.fullConfig.Dashboard.Enabled && s.fullConfig.Dashboard.Auth.Enabled {
-		built, err := dashboard.NewSessionAuth(s.fullConfig.Dashboard.Auth, s.logger, version.Version)
+		if file := s.fullConfig.Dashboard.Auth.SessionSecretFile; file != "" {
+			if err := auth.CheckSecretFileMode(file); err != nil {
+				return err
+			}
+		}
+		if file := s.fullConfig.Auth.KeysFile; file != "" {
+			if err := auth.CheckSecretFileMode(file); err != nil {
+				s.logger.Warn("auth: keys file permissions are loose", "error", err)
+			}
+		}
+		built, err := dashboard.NewSessionAuth(s.fullConfig.Dashboard.Auth,
+			s.fullConfig.Server.RateLimits.TrustedProxyCIDRsParsed, s.logger, version.Version)
 		if err != nil {
 			return fmt.Errorf("dashboard auth: %w", err)
 		}
@@ -213,6 +224,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("dashboard auth: %w", err)
 			}
+			src.SetLogger(s.logger)
 			serviceTokens = src
 		}
 		s.logger.Info("Dashboard password auth enabled",
@@ -237,6 +249,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		keys.SetLogger(s.logger)
 		authMW := middleware.NewAPIKeyAuth(middleware.AuthOptions{
 			Keys:   keys,
 			Usage:  s.usageRecorder,

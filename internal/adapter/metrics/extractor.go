@@ -164,8 +164,23 @@ func documentOf(data []byte) []byte {
 // lastSSEPayload returns the last "data: <json>" payload in an SSE buffer, or
 // nil when there is none (for example a buffer holding only "[DONE]").
 func lastSSEPayload(data []byte) []byte {
+	// Require SSE framing at the start: a plain-text or HTML error body that
+	// merely mentions "data: {...}" must not be parsed as a usage event, or a
+	// compromised backend could inflate (or reset) a tenant's accounting.
+	first := true
 	var last []byte
 	for _, line := range bytes.Split(data, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || bytes.HasPrefix(line, []byte(":")) {
+			// Blank line or an SSE comment (": keep-alive"): not the framing yet.
+			continue
+		}
+		if first {
+			first = false
+			if !bytes.HasPrefix(line, []byte("data:")) && !bytes.HasPrefix(line, []byte("event:")) {
+				return nil
+			}
+		}
 		line = bytes.TrimSpace(line)
 		if !bytes.HasPrefix(line, []byte("data:")) {
 			continue

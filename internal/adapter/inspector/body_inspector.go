@@ -332,8 +332,16 @@ func (bi *BodyInspector) extractModelName(body []byte) string {
 // Non-model field values are skipped using token-level iteration so large nested values
 // (e.g. base64 image payloads in "messages") are never buffered into memory.
 // This allows correct extraction even when "model" appears after large fields.
+// extractTopLevelModelFieldFromReader returns the LAST top-level "model" value in
+// the stream, matching the small-body path (json.Unmarshal into a struct) and
+// every mainstream backend JSON parser (all last-wins for duplicate keys).
+//
+// Returning the first value would let a request carry two top-level "model"
+// keys: the allowlist would authorise the first while the backend ran the
+// second, and the usage log would record a model that never ran.
 func extractTopLevelModelFieldFromReader(r io.Reader) string {
 	dec := json.NewDecoder(r)
+	last := ""
 
 	// Consume the opening '{' of the top-level object.
 	tok, err := dec.Token()
@@ -365,9 +373,9 @@ func extractTopLevelModelFieldFromReader(r io.Reader) string {
 			}
 			var modelStr string
 			if err := json.Unmarshal(val, &modelStr); err == nil && modelStr != "" {
-				return modelStr
+				last = modelStr
 			}
-			// Value wasn't a string - keep scanning.
+			// Value wasn't a string (or was empty) - keep scanning.
 			continue
 		}
 
@@ -379,7 +387,7 @@ func extractTopLevelModelFieldFromReader(r io.Reader) string {
 		}
 	}
 
-	return ""
+	return last
 }
 
 // skipValueTokens advances dec past the next JSON value at the current read position.

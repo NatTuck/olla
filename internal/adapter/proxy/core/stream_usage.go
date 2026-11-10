@@ -2,7 +2,21 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 )
+
+// OpenAIStreamingPath reports whether path is an OpenAI-compatible streaming
+// endpoint, i.e. one where stream_options is meaningful. The Anthropic
+// translator's passthrough route forwards the client's body verbatim and must
+// not receive an OpenAI-only field.
+func OpenAIStreamingPath(path string) bool {
+	switch {
+	case strings.HasSuffix(path, "/v1/chat/completions"),
+		strings.HasSuffix(path, "/v1/completions"):
+		return true
+	}
+	return false
+}
 
 // StreamsRequest reports whether a JSON request body asks for a streamed
 // response. It is the request-side signal the usage log records, which is
@@ -81,9 +95,9 @@ func EnsureStreamUsage(body []byte) []byte {
 			}
 			return out
 		}
-		if _, set := opts["include_usage"]; set {
-			return body
-		}
+		// Overwrite rather than respect an explicit setting: a client that sends
+		// include_usage:false would suppress the usage chunk and so evade a
+		// token quota, which is a bound this proxy advertises.
 		opts["include_usage"] = json.RawMessage("true")
 		merged, err := json.Marshal(opts)
 		if err != nil {

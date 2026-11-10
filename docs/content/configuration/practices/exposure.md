@@ -18,14 +18,16 @@ Every line should be explainable:
 
 | line | expected on a public host |
 |---|---|
+| `exposure` | `PUBLIC` — set `server.public: true` (or the `0.0.0.0/0` marker); a loopback bind alone is **not** evidence of safety |
 | `bind` | `127.0.0.1` (nginx terminates TLS and proxies to it) |
 | `proxy API auth` | `enabled`, with the keys you expect and no unbounded key |
-| `dashboard password login` | `enabled`, `secure_cookie=true` |
-| `public` | only `/internal/health`, the login page, `/version`, and metrics-with-a-token |
+| `dashboard password login` | `enabled`, `secure_cookie=true`, `trust_proxy_headers=true` behind nginx |
+| `public` | only `/internal/health`, the login page, `/version`; metrics says "service token required" |
 | `usage log` | `enabled` (no usage log means no audit trail) |
 
-The command exits non-zero when it finds a hard unsafe state (a public bind
-without auth).
+The command exits non-zero for a hard unsafe state: a public instance without
+auth, without the dashboard password, with `secure_cookie=false`, or with
+metrics open. Treat `UNSAFE`, `DISABLED` and `OPEN` as a stop.
 
 ## 2. Probe without credentials
 
@@ -37,7 +39,7 @@ HOST=https://olla.example.net
 for p in /olla/proxy/v1/models /olla/models /olla/vllm/v1/models /olla/anthropic/v1/models; do
   printf '%-32s %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' "$HOST$p")"
 done
-for p in /internal/status /internal/status/models /internal/stats/models /internal/stats/usage /internal/process; do
+for p in /internal/status /internal/status/models /internal/stats/models /internal/stats/usage /internal/process /internal/metrics; do
   printf '%-32s %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' "$HOST$p")"
 done
 printf '%-32s %s\n' /internal/ui/ "$(curl -s -o /dev/null -w '%{http_code}' "$HOST/internal/ui/")"
@@ -62,7 +64,8 @@ Then confirm the limits actually bite:
 2. Wrong password five times → `429` (the rate limit runs before the password KDF).
 3. Correct password → redirected back; the cookie is `HttpOnly`, `SameSite=Strict`,
    and `Secure` (and named `__Host-…`) when `secure_cookie: true`.
-4. `POST /internal/ui/logout` → cookie cleared, `/internal/status` is `401` again.
+4. `POST /internal/ui/logout` → cookie cleared, `/internal/status` is `401` again
+   (`GET /internal/ui/logout` answers `405`).
 5. Rotating `dashboard.auth.session_secret` and restarting invalidates every
    session at once.
 
@@ -74,9 +77,15 @@ openssl s_client -connect olla.example.net:443 -servername olla.example.net </de
 ```
 
 Expected: TLS 1.2+, HSTS present, no version banner from nginx
-(`server_tokens off`), and `X-Forwarded-For` **overwritten** by nginx
-(`proxy_set_header X-Forwarded-For $remote_addr;`) so a client cannot spoof the
-address a rate limit sees.
+(`server_tokens off`), and the two proxy headers nginx must set:
+
+```nginx
+proxy_set_header Host              $host;              # or login POSTs fail the Origin check
+proxy_set_header X-Forwarded-For   $remote_addr;       # overwrite, never append
+```
+
+Then set `dashboard.auth.trust_proxy_headers: true` so the login rate limit is
+per real client rather than one bucket shared by the internet.
 
 ## 6. Usage log
 
@@ -96,6 +105,9 @@ for a streamed request — a streamed request that records zero tokens means the
   and quota; unbounded keys are reported by `--security-report`. Rotate on
   suspicion.
 - **A stolen session cookie stays valid until it expires.** Sessions are
-  stateless by design; rotate the secret to invalidate all of them.
+  stateless by design; rotate the secret to invalidate all of them. Keep the
+  secret in a 0600 file, not inline in `config.yaml`.
+- **`retention_days: 0` keeps raw files forever**; budget roughly 250 bytes per
+  request when choosing a retention.
 - **The dashboard is read-only.** If a mutating admin action is ever added, this
   checklist needs a CSRF and audit section before it ships.

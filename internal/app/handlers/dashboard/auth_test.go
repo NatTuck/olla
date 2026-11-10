@@ -36,7 +36,7 @@ func newTestSessionAuth(t *testing.T) *SessionAuth {
 		SessionTTL:     time.Hour,
 		SecureCookie:   false, // httptest is plain HTTP
 		LoginRateLimit: 5,
-	}, nil, "test")
+	}, nil, nil, "test")
 	if err != nil {
 		t.Fatalf("NewSessionAuth: %v", err)
 	}
@@ -65,11 +65,11 @@ func TestNewSessionAuthRejectsBadConfig(t *testing.T) {
 	for name, mutate := range cases {
 		cfg := base
 		mutate(&cfg)
-		if _, err := NewSessionAuth(cfg, nil, "test"); err == nil {
+		if _, err := NewSessionAuth(cfg, nil, nil, "test"); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
-	if s, err := NewSessionAuth(config.DashboardAuthConfig{Enabled: false}, nil, "test"); err != nil || s != nil {
+	if s, err := NewSessionAuth(config.DashboardAuthConfig{Enabled: false}, nil, nil, "test"); err != nil || s != nil {
 		t.Errorf("disabled auth = %v, %v; want nil, nil", s, err)
 	}
 }
@@ -164,15 +164,26 @@ func TestGateRejectsForgedSession(t *testing.T) {
 	}
 }
 
-func TestGateMetricsOpenWithoutServiceTokens(t *testing.T) {
-	// Backwards compatibility: enabling the dashboard password must not break an
-	// existing Prometheus scrape until service tokens are configured.
+func TestGateMetricsRequiresTokenByDefault(t *testing.T) {
+	// Metrics carry the fleet inventory, so on a public instance they are closed
+	// unless the operator explicitly opts out.
 	s := newTestSessionAuth(t)
 	h := &okHandler{}
 	rec := httptest.NewRecorder()
 	s.Gate(h, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
+	if h.called || rec.Code != http.StatusUnauthorized {
+		t.Errorf("metrics without a token = %d/%v, want 401/false", rec.Code, h.called)
+	}
+}
+
+func TestGateMetricsOptOut(t *testing.T) {
+	s := newTestSessionAuth(t)
+	s.allowUnauthenticatedMetrics = true
+	h := &okHandler{}
+	rec := httptest.NewRecorder()
+	s.Gate(h, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
 	if !h.called {
-		t.Error("metrics were gated without a configured service-token file")
+		t.Error("allow_unauthenticated_metrics did not open metrics")
 	}
 }
 
@@ -255,8 +266,8 @@ func TestLoginFlow(t *testing.T) {
 		t.Fatalf("cookies = %d, want 1", len(cookies))
 	}
 	c := cookies[0]
-	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != auth.SessionCookiePath {
-		t.Errorf("cookie flags are wrong: %+v", c)
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
+		t.Errorf("cookie flags are wrong: %+v (Path must be / so a __Host- cookie is accepted)", c)
 	}
 	if c.Secure {
 		t.Error("Secure was set on a plain-HTTP test cookie")

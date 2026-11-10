@@ -535,6 +535,14 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 		pr.model = modelName
 		pr.stats.Model = pr.model
 
+		// The translator routes are inference entry points: they must enforce the
+		// key's model allowlist exactly like /olla/proxy does. Without this a key
+		// minted for one model can drive any model through the Anthropic path.
+		if !a.authorizeModel(w, r, pr) {
+			a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNone)
+			return
+		}
+
 		// Restore body so the inspector chain can read it for routing decisions.
 		// It was consumed by io.ReadAll above; model name is already captured via
 		// ExtractModelName, but analyzeRequest/inspectorChain.Inspect needs the

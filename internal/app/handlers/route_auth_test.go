@@ -67,11 +67,10 @@ func TestEveryRouteIsGatedOrDeliberatelyPublic(t *testing.T) {
 				t.Errorf("%s must be on the public allowlist", path)
 			}
 		default:
-			// Anything else (the dashboard's /internal/ui subtree is matched by
-			// the prefix check above; the rest are non-auth surfaces).
-			if strings.HasPrefix(path, "/olla") && !middleware.ProxyPathAuthenticated(path) {
-				t.Errorf("%s looks like a proxy route but is not covered by API-key auth", path)
-			}
+			// Every route must live on a known surface. A new top-level route
+			// (/admin, /api, /usage, ...) is exactly how an endpoint becomes
+			// reachable without either credential, so it fails here.
+			t.Errorf("%s is registered on an unknown surface: it is neither behind API-key auth (/olla/*) nor covered by the dashboard gate (/internal/*, /version)", path)
 		}
 	}
 }

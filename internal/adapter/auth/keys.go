@@ -28,6 +28,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Logger is the subset of the application logger the credential sources use for
+// reload errors. Both *slog.Logger and the app's StyledLogger satisfy it.
+type Logger interface {
+	Warn(msg string, args ...any)
+	Error(msg string, args ...any)
+}
+
 // Identity is an authenticated caller, resolved from a user key.
 type Identity struct {
 	// Name is the key's name. It is what the usage log records and what reports
@@ -66,11 +73,16 @@ func matchesAny(patterns []string, value string) bool {
 	if len(patterns) == 0 {
 		return true
 	}
+	// Case-insensitive: the body inspector lowercases the requested model name,
+	// so an allowlist entry written as "Llama3-70B" would otherwise match nothing.
+	// (Backends are case-sensitive, but the authorisation decision is ours.)
+	lowerValue := strings.ToLower(value)
 	for _, p := range patterns {
+		lower := strings.ToLower(p)
 		switch {
-		case p == "*" || p == value:
+		case lower == "*" || lower == lowerValue:
 			return true
-		case strings.HasSuffix(p, "*") && strings.HasPrefix(value, strings.TrimSuffix(p, "*")):
+		case strings.HasSuffix(lower, "*") && strings.HasPrefix(lowerValue, strings.TrimSuffix(lower, "*")):
 			return true
 		}
 	}
@@ -192,6 +204,20 @@ func LoadKeySet(path string) (*KeySet, error) {
 	return set, nil
 }
 
+// CheckSecretFileMode reports an error when path is readable by group or others.
+// A credential file with a loose mode is readable by any local user; for a
+// session secret that means a forgeable operator session.
+func CheckSecretFileMode(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("auth: stat %s: %w", path, err)
+	}
+	if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		return fmt.Errorf("auth: %s has mode %04o; credential files must not be group- or world-readable (chmod 600)", path, mode)
+	}
+	return nil
+}
+
 // isSHA256Hex reports whether s looks like a hex-encoded sha256 digest. This is
 // the guard that stops a plaintext token being pasted into the hash field.
 func isSHA256Hex(s string) bool {
@@ -228,6 +254,9 @@ var reloadInterval = time.Second
 // doing a syscall per request.
 type KeySource struct {
 	path string
+	// log receives reload errors. Nil is allowed (tests), but the server sets it
+	// so a silently-ignored revocation typo is visible in the log.
+	log Logger
 
 	mu       sync.RWMutex
 	set      *KeySet
@@ -245,6 +274,16 @@ func NewKeySource(path string) (*KeySource, error) {
 		return nil, err
 	}
 	return &KeySource{path: path, set: ks, modTime: mtime, size: size}, nil
+}
+
+// SetLogger wires in the logger used for reload errors.
+func (s *KeySource) SetLogger(log Logger) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.log = log
+	s.mu.Unlock()
 }
 
 // Current returns the active key set, reloading it when the file's mtime or size
@@ -278,7 +317,11 @@ func (s *KeySource) Current() *KeySet {
 	ks, mtime, sz, err := loadWithStat(s.path)
 	if err != nil {
 		// Same reasoning: a bad edit keeps the previous keys in force until it
-		// is fixed, rather than accepting an empty set.
+		// is fixed, rather than accepting an empty set. Say so: otherwise a
+		// revocation that fails to parse leaves the old key valid in silence.
+		if err.Error() != s.lastErr && s.log != nil {
+			s.log.Error("auth: keys file reload failed; previous keys stay in force", "path", s.path, "error", err)
+		}
 		s.lastErr = err.Error()
 		return s.set
 	}

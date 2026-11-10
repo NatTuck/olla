@@ -248,8 +248,9 @@ What the gate covers, and what stays open:
 |---|---|
 | `/internal/ui/*` | session; unauthenticated browser navigation is redirected to `/internal/ui/login` |
 | `/internal/status*`, `/internal/stats/*`, `/internal/process` | session (JSON `401` for API callers, so the SPA can tell "logged out" from an error) |
-| `/internal/metrics` | a service token with the `metrics` scope; **open when no `auth.service_tokens_file` is configured**, so enabling the password does not break an existing scrape |
+| `/internal/metrics` | a service token with the `metrics` scope, or a session; **closed by default**, because it exposes endpoint names, health and per-model counts. `dashboard.auth.allow_unauthenticated_metrics: true` opts out |
 | `/internal/stats/usage` | a session, or a service token with the `usage` scope |
+| `/internal/status*`, `/internal/stats/*` | a session, or a service token with the `status` scope |
 | `/internal/health`, `/internal/ui/login`, `/internal/ui/logout` | always reachable |
 | `/version` | open: the session cookie is scoped to `/internal`, so a browser would never send it to `/version`; the endpoint exposes only build info |
 
@@ -263,14 +264,21 @@ Details worth knowing:
 - **The session is stateless**: an HMAC-signed cookie with an absolute expiry.
   Signing out clears the browser's cookie, but a copied cookie stays valid until
   it expires. Rotate `session_secret` to invalidate every session at once.
+- **Put the secret in a 0600 file**, not inline: `config.yaml` is normally
+  world-readable, and anyone who can read the secret can forge a session. A loose
+  mode on `session_secret_file` is a startup error.
+- **Behind a reverse proxy, set `dashboard.auth.trust_proxy_headers: true`** (and
+  have nginx overwrite `X-Forwarded-For`). Without it the login rate limit is a
+  single global bucket — six wrong passwords from anywhere lock the operator out.
 - **Cross-origin posts are refused** (`Origin`/`Referer` must match), on top of
   `SameSite=Strict`; a request with neither header (curl, a health check) is
   allowed.
 - **The `next` parameter is validated** to a local `/internal/ui` path, so the
   login form cannot be used as an open redirect.
 - With `secure_cookie: true` the cookie uses the `__Host-` name, which browsers
-  only accept over HTTPS with `Path=/` and no `Domain`. Set it false only for
-  plain-HTTP local development.
+  only accept over HTTPS with `Path=/` and no `Domain` — so the cookie's path is
+  `/` in that mode. Set it false only for plain-HTTP local development.
+- Sign-out is `POST /internal/ui/logout`; a `GET` answers `405`.
 
 ## Troubleshooting
 

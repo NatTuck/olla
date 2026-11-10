@@ -59,14 +59,46 @@ func TestEnsureStreamUsageAddsToExistingOptions(t *testing.T) {
 	}
 }
 
-func TestEnsureStreamUsagePreservesExplicitSetting(t *testing.T) {
-	for _, body := range [][]byte{
-		[]byte(`{"stream":true,"stream_options":{"include_usage":false}}`),
-		[]byte(`{"stream":true,"stream_options":{"include_usage":true}}`),
+func TestEnsureStreamUsageForcesTheFlag(t *testing.T) {
+	// A client that sends include_usage:false would suppress the usage chunk and
+	// so evade a token quota, so the flag is forced on rather than respected.
+	body := []byte(`{"stream":true,"stream_options":{"include_usage":false}}`)
+	fields := decode(t, EnsureStreamUsage(body))
+	var opts struct {
+		IncludeUsage bool `json:"include_usage"`
+	}
+	if err := json.Unmarshal(fields["stream_options"], &opts); err != nil {
+		t.Fatalf("stream_options: %v", err)
+	}
+	if !opts.IncludeUsage {
+		t.Errorf("include_usage:false was preserved: %s", fields["stream_options"])
+	}
+
+	// Already true: left alone.
+	body = []byte(`{"stream":true,"stream_options":{"include_usage":true}}`)
+	if got := EnsureStreamUsage(body); string(got) != string(body) {
+		t.Errorf("an already-true flag was rewritten:\n got: %s\nwant: %s", got, body)
+	}
+}
+
+func TestOpenAIStreamingPath(t *testing.T) {
+	for _, path := range []string{
+		"/olla/proxy/v1/chat/completions",
+		"/olla/vllm/v1/chat/completions",
+		"/olla/openai/v1/completions",
 	} {
-		got := EnsureStreamUsage(body)
-		if string(got) != string(body) {
-			t.Errorf("explicit include_usage was rewritten:\n got: %s\nwant: %s", got, body)
+		if !OpenAIStreamingPath(path) {
+			t.Errorf("%s should be treated as an OpenAI streaming path", path)
+		}
+	}
+	for _, path := range []string{
+		"/olla/anthropic/v1/messages",
+		"/olla/anthropic/v1/messages/count_tokens",
+		"/olla/ollama/api/generate",
+		"/olla/proxy/v1/embeddings",
+	} {
+		if OpenAIStreamingPath(path) {
+			t.Errorf("%s must not get stream_options injected", path)
 		}
 	}
 }
