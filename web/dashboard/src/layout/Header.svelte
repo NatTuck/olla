@@ -30,4 +30,29 @@
   </div>
   <span class="clock" aria-live="off">{clockText}</span>
   <ThemeToggle />
+  <!-- Sign out is a POST: a GET would let a cross-site image tag end the
+       session, and the handler rejects cross-origin posts. -->
+  <form method="post" action="/internal/ui/logout" class="signout">
+    <button type="submit" title="End this operator session">Sign out</button>
+  </form>
 </div>
+
+<style>
+  .signout {
+    margin: 0;
+  }
+  .signout button {
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 0.75rem;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  .signout button:hover {
+    color: var(--text);
+    border-color: var(--text-faint);
+  }
+</style>
