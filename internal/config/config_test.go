@@ -74,7 +74,7 @@ func TestLoadConfig_WithEnvironmentVariables(t *testing.T) {
 	// Set test environment variables
 	testEnvVars := map[string]string{
 		"OLLA_SERVER_PORT":            "8080",
-		"OLLA_SERVER_HOST":            "0.0.0.0",
+		"OLLA_SERVER_HOST":            "127.0.0.2",
 		"OLLA_PROXY_LOAD_BALANCER":    "round-robin",
 		"OLLA_LOGGING_LEVEL":          "debug",
 		"OLLA_SHOW_NERD_STATS":        "true",
@@ -102,8 +102,8 @@ func TestLoadConfig_WithEnvironmentVariables(t *testing.T) {
 	if cfg.Server.Port != 8080 {
 		t.Errorf("Expected port 8080 from env var, got %d", cfg.Server.Port)
 	}
-	if cfg.Server.Host != "0.0.0.0" {
-		t.Errorf("Expected host 0.0.0.0 from env var, got %s", cfg.Server.Host)
+	if cfg.Server.Host != "127.0.0.2" {
+		t.Errorf("Expected host 127.0.0.2 from env var, got %s", cfg.Server.Host)
 	}
 	if cfg.Proxy.LoadBalancer != "round-robin" {
 		t.Errorf("Expected load balancer round-robin from env var, got %s", cfg.Proxy.LoadBalancer)
@@ -1640,5 +1640,38 @@ func TestEnvOverride_ModelUnifierEnabled(t *testing.T) {
 
 	if cfg.ModelRegistry.EnableUnifier {
 		t.Error("OLLA_MODEL_UNIFIER_ENABLED=false did not flip ModelRegistry.EnableUnifier")
+	}
+}
+
+func TestValidateRefusesPublicBindWithoutAuth(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Server.Host = "0.0.0.0"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected an error for a non-loopback bind with auth disabled")
+	}
+
+	// Auth enabled makes the public bind legitimate.
+	cfg.Auth.Enabled = true
+	cfg.Auth.KeysFile = "/etc/olla/keys.yaml"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("public bind with auth enabled should validate: %v", err)
+	}
+}
+
+func TestValidateAllowsLoopbackBindWithoutAuth(t *testing.T) {
+	for _, host := range []string{"localhost", "127.0.0.1", "::1", ""} {
+		cfg := DefaultConfig()
+		cfg.Server.Host = host
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("host %q should validate without auth: %v", host, err)
+		}
+	}
+}
+
+func TestAuthConfigRequiresKeysFile(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Auth.Enabled = true
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("auth enabled without keys_file should not validate")
 	}
 }

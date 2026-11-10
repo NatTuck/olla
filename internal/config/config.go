@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -156,6 +157,10 @@ func DefaultConfig() *Config {
 			Format: "json",
 			Output: "stdout",
 		},
+		Auth: InboundAuthConfig{
+			Enabled: false,
+			Realm:   "olla",
+		},
 		Usage: UsageConfig{
 			Enabled:          false,
 			Dir:              DefaultUsageDir,
@@ -255,7 +260,32 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("usage config invalid: %w", err)
 	}
 
+	if err := c.Auth.Validate(); err != nil {
+		return fmt.Errorf("auth config invalid: %w", err)
+	}
+
+	// A non-loopback bind without API-key auth is an open capacity endpoint: any
+	// caller can spend the fleet's GPU time and enumerate its models. Refusing to
+	// start is the only safe reading; bind loopback (behind nginx) or enable auth.
+	// An empty Host means the default (localhost) and is left alone so a
+	// hand-built config in a test or a programmatic caller is unaffected.
+	if !c.Auth.Enabled && c.Server.Host != "" && !isLoopbackHost(c.Server.Host) {
+		return fmt.Errorf("auth.enabled must be true when server.host is %q (not loopback): the proxy would be an open capacity endpoint; bind 127.0.0.1 behind nginx or enable auth with a keys file", c.Server.Host)
+	}
+
 	return nil
+}
+
+// isLoopbackHost reports whether host addresses only the loopback interface.
+func isLoopbackHost(host string) bool {
+	switch host {
+	case "localhost", "":
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
 }
 
 func Load(flagConfigFile ...string) (*Config, error) {

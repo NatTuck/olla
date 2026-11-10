@@ -117,6 +117,11 @@ func TestProxyConfiguration_RealChain_OllaGetsEngineBufferDefault(t *testing.T) 
 		generated = strings.ReplaceAll(generated, `- url: "http://127.0.0.1:`, `- url: "http://host.docker.internal:`)
 		generated = strings.ReplaceAll(generated, "http://host.docker.internal:11234", "http://host.docker.internal:1234")
 		generated = strings.ReplaceAll(generated, `host: "localhost"`, `host: "0.0.0.0"`)
+		// A published port makes auth mandatory (Validate refuses a non-loopback
+		// bind without it), so the generator points the keys file at the data dir.
+		generated = strings.Replace(generated, `  enabled: false
+  keys_file: ""            # e.g. /etc/olla/keys.yaml`, `  enabled: true
+  keys_file: "/app/data/keys.yaml"`, 1)
 
 		path := filepath.Join(t.TempDir(), "docker.yaml")
 		if err := os.WriteFile(path, []byte(generated), 0o600); err != nil {

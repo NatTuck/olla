@@ -10,6 +10,17 @@ sed -i 's|http://host.docker.internal:11234|http://host.docker.internal:1234|g' 
 # update the host: "localhost" to be 0.0.0.0 for Docker compatibility
 sed -i 's|host: "localhost"|host: "0.0.0.0"|g' config/docker.yaml
 
+# A published port means the proxy is reachable from outside the container, so
+# API-key auth becomes mandatory (Validate refuses a non-loopback bind without
+# it). Point the keys file at the data directory that images already mount, and
+# fail the build if the rewrite did not apply: an image that cannot start is a
+# worse failure than a build error.
+sed -i '/^auth:$/,/^  realm:/{s|^  enabled: false$|  enabled: true|; s|^  keys_file: ""            # e.g. /etc/olla/keys.yaml$|  keys_file: "/app/data/keys.yaml"|}' config/docker.yaml
+if ! grep -q '^  keys_file: "/app/data/keys.yaml"$' config/docker.yaml; then
+	echo "generate-container-config: auth.keys_file rewrite did not apply - check the auth block in config/config.yaml" >&2
+	exit 1
+fi
+
 # update the header  from '# Olla Configuration (default)' to '# Olla Configuration (docker)'
 sed -i 's|# Olla Configuration (default)|# Olla Configuration (docker)|g' config/docker.yaml
 

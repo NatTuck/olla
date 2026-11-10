@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/auth"
 	"github.com/thushan/olla/internal/adapter/usage"
 	"github.com/thushan/olla/internal/app/handlers"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
@@ -200,6 +201,27 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	routeRegistry.WireUpWithSecurityChain(mux, securityAdapters)
 
 	var root http.Handler = mux
+
+	// API-key auth wraps the mux before CORS so a browser preflight (which
+	// rs/cors answers and returns early) is never asked for a key, while every
+	// real /olla/* request is authenticated before its body is read.
+	if s.fullConfig.Auth.Enabled {
+		keys, err := auth.NewKeySource(s.fullConfig.Auth.KeysFile)
+		if err != nil {
+			return err
+		}
+		authMW := middleware.NewAPIKeyAuth(middleware.AuthOptions{
+			Keys:   keys,
+			Usage:  s.usageRecorder,
+			Logger: s.logger,
+			Realm:  s.fullConfig.Auth.Realm,
+		})
+		root = authMW.Wrap(root)
+		s.logger.Info("API key authentication enabled",
+			"keys", keys.Current().Len(),
+			"keys_file", s.fullConfig.Auth.KeysFile)
+	}
+
 	root = applyCORS(root, s.fullConfig.Server.Cors)
 
 	if s.fullConfig.Server.Cors.Enabled {

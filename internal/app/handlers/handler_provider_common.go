@@ -96,6 +96,10 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 	ctx, r = a.setupRequestContext(r, pr.stats)
 	a.analyzeRequest(ctx, r, pr)
 
+	if !a.authorizeModel(w, r, pr) {
+		return
+	}
+
 	// Sticky session key must be computed after analyzeRequest so the model name
 	// is populated; inject into context before endpoint selection so the sticky
 	// balancer wrapper observes the key during Select(). Mirrors proxyHandler.

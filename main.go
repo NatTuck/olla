@@ -65,6 +65,11 @@ var (
 	usageGroupBy       string
 	usageFrom          string
 	usageTo            string
+
+	// Key minting. Exits without starting the server.
+	generateKeyFlag bool
+	hashKeyFlag     bool
+	keyName         string
 )
 
 func init() {
@@ -78,6 +83,9 @@ func init() {
 	flag.StringVar(&usageGroupBy, "usage-group-by", "key", "Usage report grouping: key or provider")
 	flag.StringVar(&usageFrom, "usage-from", "", "Usage report start day (YYYY-MM-DD, default: 7 days before --usage-to)")
 	flag.StringVar(&usageTo, "usage-to", "", "Usage report end day (YYYY-MM-DD, default: today)")
+	flag.BoolVar(&generateKeyFlag, "generate-key", false, "Print a new API key and the keys.yaml hash for it, then exit")
+	flag.BoolVar(&hashKeyFlag, "hash-key", false, "Print the keys.yaml hash for a token read from stdin, then exit")
+	flag.StringVar(&keyName, "key-name", "", "Key name to include in the --generate-key snippet")
 }
 func main() {
 	// flag.Parse must run here, not in init(): init() runs under `go test` too,
@@ -91,6 +99,27 @@ func main() {
 
 	if os.Getenv("OLLA_SHOW_VERSION") == "true" {
 		showVersion = true
+	}
+
+	// Headless CLI actions run before the logger and the banner exist, so their
+	// stdout is only the result (a token, a hash, a usage table) and can be piped
+	// into a script. They exit rather than starting the server.
+	if generateKeyFlag {
+		os.Exit(runGenerateKey(os.Stdout, keyName))
+	}
+	if hashKeyFlag {
+		os.Exit(runHashKey(os.Stdout, os.Stdin))
+	}
+	if usageSummarizeFlag || usageReportFlag {
+		cfg, err := config.Load(configFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		if usageSummarizeFlag {
+			os.Exit(runUsageSummarize(cfg, nil))
+		}
+		os.Exit(runUsageReport(cfg, usageGroupBy, usageFrom, usageTo, nil))
 	}
 
 	startTime := time.Now()
@@ -195,15 +224,6 @@ func main() {
 
 	warnUnknownKeys(styledLogger.Warn, cfg.UnknownKeys)
 	warnDeprecatedProxyRetry(styledLogger.Warn, cfg)
-
-	// Usage log operations exit before any service starts: they only touch the
-	// usage directory, so they are safe on a host that is also serving.
-	if usageSummarizeFlag {
-		os.Exit(runUsageSummarize(cfg, styledLogger))
-	}
-	if usageReportFlag {
-		os.Exit(runUsageReport(cfg, usageGroupBy, usageFrom, usageTo, styledLogger))
-	}
 
 	// Create and start service manager
 	serviceManager, err := app.CreateAndStartServiceManager(ctx, cfg, styledLogger)

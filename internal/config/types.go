@@ -31,6 +31,7 @@ type Config struct {
 	Filename      string              `yaml:"-"`
 	UnknownKeys   []UnknownKey        `yaml:"-"` // keys in the file that nothing reads
 	Dashboard     DashboardConfig     `yaml:"dashboard"`
+	Auth          InboundAuthConfig   `yaml:"auth"`
 	Usage         UsageConfig         `yaml:"usage"`
 	Translators   TranslatorsConfig   `yaml:"translators"`
 	ModelRegistry ModelRegistryConfig `yaml:"model_registry"`
@@ -38,6 +39,44 @@ type Config struct {
 	Server        ServerConfig        `yaml:"server"`
 	Proxy         ProxyConfig         `yaml:"proxy"`
 	Engineering   EngineeringConfig   `yaml:"engineering"`
+}
+
+// InboundAuthConfig controls inbound authentication for the proxy API. (The
+// per-endpoint outbound credentials live in AuthConfig under each endpoint.)
+//
+// When enabled, every /olla/* request must carry a bearer key from keys_file;
+// the identity (name, model/provider allowlist, rate/concurrency/token limits)
+// comes from that file, which is reloaded on change. Service tokens
+// (service_tokens_file) authenticate machines against the internal endpoints.
+//
+// Enabled is false by default, which is only safe for a loopback bind; Validate
+// refuses a non-loopback bind without auth.
+type InboundAuthConfig struct {
+	// Enabled turns on API-key authentication for /olla/*.
+	Enabled bool `yaml:"enabled"`
+
+	// KeysFile is the users/keys YAML (see docs/content/configuration/auth.md).
+	// Required when Enabled.
+	KeysFile string `yaml:"keys_file"`
+
+	// ServiceTokensFile is the machine-token YAML for /internal/*. Optional;
+	// without it, internal access is session-only once the dashboard gate lands.
+	ServiceTokensFile string `yaml:"service_tokens_file"`
+
+	// Realm is the WWW-Authenticate realm reported on 401. Defaults to "olla".
+	Realm string `yaml:"realm"`
+}
+
+// Validate checks the auth settings. Disabled auth validates clean so the
+// default configuration needs no auth fields.
+func (c *InboundAuthConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.KeysFile) == "" {
+		return errors.New("auth.keys_file must be set when auth is enabled")
+	}
+	return nil
 }
 
 // UsageConfig controls the append-only JSONL usage log.

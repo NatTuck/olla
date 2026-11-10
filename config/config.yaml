@@ -192,6 +192,34 @@ logging:
   format: "json"  # json, text
   output: "stdout"  # stdout, file
 
+# Inbound API-key authentication for /olla/*. Disabled by default; a
+# non-loopback bind requires it (Validate refuses to start otherwise), because
+# an unauthenticated public proxy is an open capacity endpoint.
+#
+# keys_file is a YAML file (mode 0600) holding one entry per consumer:
+#
+#   users:
+#     - name: kunguru-gateway
+#       key_sha256: <64 hex chars>        # sha256 of the bearer token
+#       allowed_models: ["*"]             # or ["default-model", "kimi/*"]
+#       allowed_providers: ["*"]          # endpoint names or types
+#       max_concurrent: 16                # in-flight cap (0 = unlimited)
+#       requests_per_minute: 600          # per-key rate (0 = unlimited)
+#       tokens_per_day: 50000000          # per-key token quota (0 = unlimited)
+#       disabled: false
+#
+# Only the hash is stored: mint a key with `olla --generate-key` (prints the
+# token once and the line to paste here) or hash an existing token with
+# `olla --hash-key`. The file is reloaded on change, so revocation is immediate.
+#
+# service_tokens_file is the same shape for machines that read /internal/*
+# (Prometheus, a usage consumer), each with scopes: [metrics, usage, status].
+auth:
+  enabled: false
+  keys_file: ""            # e.g. /etc/olla/keys.yaml
+  service_tokens_file: ""  # e.g. /etc/olla/service-tokens.yaml
+  realm: "olla"
+
 # Per-request usage log. Disabled by default; when enabled it writes one JSON
 # line per completed proxied request (key name, model, endpoint, token counts)
 # to a per-UTC-day file, rotates at the day boundary, and appends a per-day

@@ -3,12 +3,14 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/auth"
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/usage"
@@ -58,6 +60,10 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, r := a.setupRequestContext(r, pr.stats)
 
 	a.analyzeRequest(ctx, r, pr)
+
+	if !a.authorizeModel(w, r, pr) {
+		return
+	}
 
 	// Sticky session key must be computed after analyzeRequest so the model
 	// name is available; inject into context before endpoint selection.
@@ -189,7 +195,7 @@ func (a *Application) initializeProxyRequest(r *http.Request) *proxyRequest {
 		StartTime: time.Now(),
 	}
 
-	return &proxyRequest{
+	pr := &proxyRequest{
 		stats:         stats,
 		requestLogger: a.logger.WithRequestID(stats.RequestID),
 		contentType:   r.Header.Get(constants.HeaderContentType),
@@ -199,6 +205,34 @@ func (a *Application) initializeProxyRequest(r *http.Request) *proxyRequest {
 		contentLength: r.ContentLength,
 		userAgent:     r.UserAgent(),
 	}
+	// The authenticated key name (never the token) is what the usage log
+	// records; empty means auth is disabled and the request is unattributed.
+	if id, ok := auth.IdentityFrom(r.Context()); ok {
+		pr.keyName = id.Name
+	}
+	return pr
+}
+
+// authorizeModel enforces a key's model allowlist. It runs after the request has
+// been analysed (so pr.model is known) and before any endpoint is selected, so a
+// disallowed model costs a rejection rather than a backend call.
+func (a *Application) authorizeModel(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
+	id, ok := auth.IdentityFrom(r.Context())
+	if !ok || pr.model == "" || id.AllowsModel(pr.model) {
+		return true
+	}
+	pr.requestLogger.Warn("model not allowed for api key",
+		"key", id.Name, "model", pr.model, "client_ip", pr.clientIP)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": "model " + pr.model + " is not permitted for this api key",
+			"type":    "invalid_request_error",
+			"code":    http.StatusForbidden,
+		},
+	})
+	return false
 }
 
 func (a *Application) setupRequestContext(r *http.Request, stats *ports.RequestStats) (context.Context, *http.Request) {
