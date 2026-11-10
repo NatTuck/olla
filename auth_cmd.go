@@ -37,6 +37,29 @@ func runGenerateKey(w io.Writer, name string) int {
 	return 0
 }
 
+// runHashPassword prints the dashboard.auth.password_hash for a password read
+// from r. The password itself is never echoed.
+func runHashPassword(w io.Writer, r io.Reader) int {
+	data, err := io.ReadAll(io.LimitReader(r, 4096))
+	if err != nil {
+		fmt.Fprintf(w, "error: could not read password: %v\n", err)
+		return 1
+	}
+	password := strings.TrimRight(string(data), "\r\n")
+	if password == "" {
+		fmt.Fprintln(w, "error: no password on stdin")
+		return 2
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		fmt.Fprintf(w, "error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(w, "password_hash=%s\n", hash)
+	fmt.Fprintln(w, "# paste into dashboard.auth.password_hash; the password itself is not stored")
+	return 0
+}
+
 // runHashKey prints the keys.yaml hash for a token read from r. It is the
 // recovery path for a token that already exists somewhere (a consumer's config,
 // a secret store) and needs to be added to the key file.

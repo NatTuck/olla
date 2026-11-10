@@ -65,6 +65,10 @@ users:
     requests_per_minute: 600
 ```
 
+The dashboard at `/internal/ui/` is also public in that configuration, so enable its password login
+(`dashboard.auth`, hash generated with `olla --hash-password`) or keep the dashboard behind the CIDR
+allowlist above. Both are documented in [`docs/content/configuration/dashboard.md`](docs/content/configuration/dashboard.md#operator-login).
+
 Mint a key with `olla --generate-key --key-name my-client`, which prints the token once and the line to
 paste into the file. Per-key model/provider allowlists, rate, concurrency and daily token quotas live in the
 same file and are reloaded on change, so revocation is immediate. See

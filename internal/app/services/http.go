@@ -19,6 +19,7 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/version"
 )
 
 const (
@@ -194,6 +195,32 @@ func (s *HTTPService) Start(ctx context.Context) error {
 
 	s.application.RegisterRoutes()
 
+	// Dashboard password login. Built here because it owns both a route (the
+	// login form) and a middleware (the gate over /internal/*), and both must be
+	// in place before the mux is wired.
+	var sessionAuth *dashboard.SessionAuth
+	var serviceTokens *auth.ServiceSource
+	if s.fullConfig.Dashboard.Enabled && s.fullConfig.Dashboard.Auth.Enabled {
+		built, err := dashboard.NewSessionAuth(s.fullConfig.Dashboard.Auth, s.logger, version.Version)
+		if err != nil {
+			return fmt.Errorf("dashboard auth: %w", err)
+		}
+		sessionAuth = built
+		built.RegisterRoutes(s.application.GetRouteRegistry())
+
+		if path := s.fullConfig.Auth.ServiceTokensFile; path != "" {
+			src, err := auth.NewServiceSource(path)
+			if err != nil {
+				return fmt.Errorf("dashboard auth: %w", err)
+			}
+			serviceTokens = src
+		}
+		s.logger.Info("Dashboard password auth enabled",
+			"secure_cookie", s.fullConfig.Dashboard.Auth.SecureCookie,
+			"session_ttl", s.fullConfig.Dashboard.Auth.SessionTTL,
+			"service_tokens", serviceTokens != nil)
+	}
+
 	// Wire routes with security middleware
 	mux := http.NewServeMux()
 	routeRegistry := s.application.GetRouteRegistry()
@@ -223,6 +250,9 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	}
 
 	root = applyCORS(root, s.fullConfig.Server.Cors)
+	if sessionAuth != nil {
+		root = sessionAuth.Gate(root, serviceTokens)
+	}
 
 	if s.fullConfig.Server.Cors.Enabled {
 		s.logger.Info("CORS enabled",

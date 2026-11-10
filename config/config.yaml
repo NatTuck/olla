@@ -257,6 +257,32 @@ dashboard:
       - "::1/128"
     allowed_hosts:
       - "localhost"
+  # Operator password login. When enabled it gates the dashboard,
+  # /internal/status*, /internal/stats/*, /internal/process and /version;
+  # /internal/health and the login page stay reachable, and machines use a
+  # service token (auth.service_tokens_file) for /internal/metrics and usage.
+  #
+  # Generate the hash with `olla --hash-password` (reads the password from
+  # stdin, prints dashboard.auth.password_hash). The session secret signs the
+  # cookie; rotating it signs every operator out. secure_cookie must stay true
+  # behind TLS (it also switches the cookie to the __Host- name).
+  #
+  #   auth:
+  #     enabled: true
+  #     password_hash: "pbkdf2-sha256$600000$..."
+  #     session_secret: "<32+ random bytes>"   # or session_secret_file
+  #     session_ttl: 12h
+  #     secure_cookie: true
+  #     login_rate_limit: 5
+  auth:
+    enabled: false
+    password_hash: ""
+    session_secret: ""
+    session_secret_file: ""
+    session_ttl: 12h
+    secure_cookie: true
+    login_rate_limit: 5
+
   # gate_internal_api is reserved for a future release and is inert today:
   # setting it true has no effect (Olla logs a warning at startup if set).
   # Once wired, it will extend the same access_policy to the rest of

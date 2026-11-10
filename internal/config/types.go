@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -225,6 +226,89 @@ type AccessPolicyConfig struct {
 	allowedCIDRsParsed []*net.IPNet
 }
 
+// DashboardAuthConfig is the operator password login for the dashboard and the
+// gated internal endpoints.
+//
+// One password, one signed cookie, no user table: the dashboard is read-only, so
+// the gate exists to stop an anonymous visitor reading fleet inventory and usage
+// rather than to authorise actions. Rotating session_secret invalidates every
+// session ("sign out everywhere").
+type DashboardAuthConfig struct {
+	// Enabled turns the login gate on. When false, the dashboard keeps its
+	// network-only access policy.
+	Enabled bool `yaml:"enabled"`
+
+	// PasswordHash is a pbkdf2-sha256 hash from `olla --hash-password`.
+	PasswordHash string `yaml:"password_hash"`
+
+	// SessionSecret (>= 32 bytes) signs the session cookie. Set one of this or
+	// SessionSecretFile, never both.
+	SessionSecret     string `yaml:"session_secret"`
+	SessionSecretFile string `yaml:"session_secret_file"`
+
+	// SessionTTL is how long a login lasts. Defaults to 12h.
+	SessionTTL time.Duration `yaml:"session_ttl"`
+
+	// SecureCookie sets the Secure flag (and the __Host- cookie name). Leave it
+	// true behind TLS; it must be false only for plain-HTTP local development.
+	SecureCookie bool `yaml:"secure_cookie"`
+
+	// LoginRateLimit is the per-IP attempts-per-minute budget for the login
+	// form, applied before the password KDF. Defaults to 5.
+	LoginRateLimit int `yaml:"login_rate_limit"`
+}
+
+// Validate checks the dashboard login's settings. Disabled auth validates clean.
+func (c *DashboardAuthConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if !isPasswordHashLike(c.PasswordHash) {
+		return errors.New("dashboard.auth.password_hash must be a pbkdf2-sha256 hash (generate one with `olla --hash-password`)")
+	}
+	if c.SessionSecret == "" && c.SessionSecretFile == "" {
+		return errors.New("dashboard.auth needs session_secret or session_secret_file")
+	}
+	if c.SessionSecret != "" && c.SessionSecretFile != "" {
+		return errors.New("dashboard.auth: set only one of session_secret and session_secret_file")
+	}
+	if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
+		return fmt.Errorf("dashboard.auth.session_secret must be at least 32 bytes, got %d", len(c.SessionSecret))
+	}
+	if c.SessionTTL < 0 {
+		return errors.New("dashboard.auth.session_ttl must be >= 0")
+	}
+	if c.LoginRateLimit < 0 {
+		return errors.New("dashboard.auth.login_rate_limit must be >= 0")
+	}
+	return nil
+}
+
+// isPasswordHashLike is a shape check for the pbkdf2-sha256 encoding. The auth
+// package owns the authoritative parser; this keeps config free of the adapter
+// import and still refuses an obvious plaintext paste at startup.
+func isPasswordHashLike(s string) bool {
+	parts := strings.Split(s, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
+		return false
+	}
+	if _, err := strconv.Atoi(parts[1]); err != nil {
+		return false
+	}
+	for _, part := range parts[2:] {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			// Raw standard base64: letters, digits, '+', '/'.
+			if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '+' || r == '/') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // DashboardConfig controls the embedded read-only admin dashboard, served from
 // the existing HTTP listener at /internal/ui/.
 type DashboardConfig struct {
@@ -245,6 +329,12 @@ type DashboardConfig struct {
 	// /internal/metrics or poll /internal/health from hosts the policy would
 	// reject. The field ships now so that later change needs no config migration.
 	GateInternalAPI bool `yaml:"gate_internal_api"`
+
+	// Auth is the operator password login. When enabled it gates the dashboard,
+	// /internal/status*, /internal/stats/*, /internal/process and /version;
+	// /internal/health and the login page stay open, and machine consumers use a
+	// service token (auth.service_tokens_file).
+	Auth DashboardAuthConfig `yaml:"auth"`
 }
 
 // ParsedCIDRs returns the CIDR nets populated by AccessPolicyConfig.Validate.

@@ -220,6 +220,58 @@ A failed check returns a body naming what failed and what Olla saw, with a match
     `/internal/ui/`, but the data behind it is readable regardless. Do not pair
     permissive CORS with an ungated `/internal/*`.
 
+## Operator login
+
+The access policy is a network gate. On a host that is reachable from the public
+internet — which is the deployment this fork targets — the policy cannot tell one
+internet client from another, so add the password login:
+
+```yaml
+dashboard:
+  auth:
+    enabled: true
+    password_hash: "pbkdf2-sha256$600000$..."   # `olla --hash-password`
+    session_secret: "<32+ random bytes>"        # or session_secret_file
+    session_ttl: 12h
+    secure_cookie: true
+    login_rate_limit: 5
+```
+
+```bash
+# Reads the password from stdin; prints the hash. The password is never stored.
+olla --hash-password > /tmp/hash.txt
+```
+
+What the gate covers, and what stays open:
+
+| path | with `dashboard.auth.enabled: true` |
+|---|---|
+| `/internal/ui/*` | session; unauthenticated browser navigation is redirected to `/internal/ui/login` |
+| `/internal/status*`, `/internal/stats/*`, `/internal/process` | session (JSON `401` for API callers, so the SPA can tell "logged out" from an error) |
+| `/internal/metrics` | a service token with the `metrics` scope; **open when no `auth.service_tokens_file` is configured**, so enabling the password does not break an existing scrape |
+| `/internal/stats/usage` | a session, or a service token with the `usage` scope |
+| `/internal/health`, `/internal/ui/login`, `/internal/ui/logout` | always reachable |
+| `/version` | open: the session cookie is scoped to `/internal`, so a browser would never send it to `/version`; the endpoint exposes only build info |
+
+Details worth knowing:
+
+- **The login page is server-rendered** (inline CSS, no JavaScript, no SPA
+  assets), so it still works in a binary built without `make build-web`.
+- **The login form is rate-limited per IP** before the password KDF runs: 600k
+  PBKDF2 iterations are deliberately expensive, and an unthrottled form would let
+  an attacker turn that into a CPU denial of service.
+- **The session is stateless**: an HMAC-signed cookie with an absolute expiry.
+  Signing out clears the browser's cookie, but a copied cookie stays valid until
+  it expires. Rotate `session_secret` to invalidate every session at once.
+- **Cross-origin posts are refused** (`Origin`/`Referer` must match), on top of
+  `SameSite=Strict`; a request with neither header (curl, a health check) is
+  allowed.
+- **The `next` parameter is validated** to a local `/internal/ui` path, so the
+  login form cannot be used as an open redirect.
+- With `secure_cookie: true` the cookie uses the `__Host-` name, which browsers
+  only accept over HTTPS with `Path=/` and no `Domain`. Set it false only for
+  plain-HTTP local development.
+
 ## Troubleshooting
 
 After changing `dashboard.*`, restart Olla and check from the same host:

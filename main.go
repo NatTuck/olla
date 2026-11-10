@@ -67,9 +67,10 @@ var (
 	usageTo            string
 
 	// Key minting. Exits without starting the server.
-	generateKeyFlag bool
-	hashKeyFlag     bool
-	keyName         string
+	generateKeyFlag  bool
+	hashKeyFlag      bool
+	hashPasswordFlag bool
+	keyName          string
 )
 
 func init() {
@@ -85,6 +86,7 @@ func init() {
 	flag.StringVar(&usageTo, "usage-to", "", "Usage report end day (YYYY-MM-DD, default: today)")
 	flag.BoolVar(&generateKeyFlag, "generate-key", false, "Print a new API key and the keys.yaml hash for it, then exit")
 	flag.BoolVar(&hashKeyFlag, "hash-key", false, "Print the keys.yaml hash for a token read from stdin, then exit")
+	flag.BoolVar(&hashPasswordFlag, "hash-password", false, "Print a dashboard.auth.password_hash for a password read from stdin, then exit")
 	flag.StringVar(&keyName, "key-name", "", "Key name to include in the --generate-key snippet")
 }
 func main() {
@@ -109,6 +111,9 @@ func main() {
 	}
 	if hashKeyFlag {
 		os.Exit(runHashKey(os.Stdout, os.Stdin))
+	}
+	if hashPasswordFlag {
+		os.Exit(runHashPassword(os.Stdout, os.Stdin))
 	}
 	if usageSummarizeFlag || usageReportFlag {
 		cfg, err := config.Load(configFile)

@@ -185,6 +185,12 @@ func DefaultConfig() *Config {
 			// Inert for now: the GateInternalAPI wrapping is not implemented yet.
 			// The field ships now so a later change needs no config migration.
 			GateInternalAPI: false,
+			Auth: DashboardAuthConfig{
+				Enabled:        false,
+				SessionTTL:     12 * time.Hour,
+				SecureCookie:   true,
+				LoginRateLimit: 5,
+			},
 		},
 		Translators: TranslatorsConfig{
 			Anthropic: AnthropicTranslatorConfig{
@@ -254,6 +260,9 @@ func (c *Config) Validate() error {
 
 	if err := c.Dashboard.Validate(); err != nil {
 		return err
+	}
+	if err := c.Dashboard.Auth.Validate(); err != nil {
+		return fmt.Errorf("dashboard auth config invalid: %w", err)
 	}
 
 	if err := c.Usage.Validate(); err != nil {
