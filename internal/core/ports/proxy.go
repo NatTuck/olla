@@ -54,8 +54,13 @@ type RequestStats struct {
 	RequestID    string
 	Model        string
 	EndpointName string
-	TargetUrl    string
-	TotalBytes   int
+	EndpointType string
+	// IsStreaming reports whether the response was streamed to the client. Set
+	// by the proxy engine once it has detected the mode; the translator paths
+	// set proxyRequest.isStreaming instead, and /olla/proxy needs this field.
+	IsStreaming bool
+	TargetUrl   string
+	TotalBytes  int
 
 	Latency             int64 // Total end-to-end time
 	RequestProcessingMs int64 // Time spent in Olla before upstream call

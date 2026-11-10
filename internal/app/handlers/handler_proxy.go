@@ -11,6 +11,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
+	"github.com/thushan/olla/internal/adapter/usage"
 	"github.com/thushan/olla/internal/app/middleware"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -20,13 +21,16 @@ import (
 )
 
 type proxyRequest struct {
-	requestLogger            logger.StyledLogger
-	stats                    *ports.RequestStats
-	profile                  *domain.RequestProfile
-	endpointPaths            map[string]string
-	clientIP                 string
-	targetPath               string
-	model                    string
+	requestLogger logger.StyledLogger
+	stats         *ports.RequestStats
+	profile       *domain.RequestProfile
+	endpointPaths map[string]string
+	clientIP      string
+	targetPath    string
+	model         string
+	// keyName is the authenticated consumer's key name, never the token. Empty
+	// when auth is disabled; reports group it as "(unattributed)".
+	keyName                  string
 	contentType              string
 	method                   string
 	path                     string
@@ -489,6 +493,11 @@ func (a *Application) logRequestResult(pr *proxyRequest, err error) {
 
 	duration := time.Since(pr.stats.StartTime)
 
+	// One usage record per completed request, on both the success and failure
+	// paths: a request that reached a backend and failed still consumed tokens
+	// and must appear in accounting.
+	a.recordUsage(pr, duration)
+
 	if err != nil {
 		logFields := a.buildLogFields(pr, duration)
 		// What the client actually got, so a truncated 200 reads differently from a 502.
@@ -567,6 +576,46 @@ func (a *Application) logRequestResult(pr *proxyRequest, err error) {
 		debugFields := a.buildLogFields(pr, duration)
 		pr.requestLogger.Debug("Request metrics", debugFields...)
 	}
+}
+
+// recordUsage appends one usage record for a finished proxied request.
+//
+// It is deliberately fire-and-forget: the recorder buffers and logs its own
+// write errors, so a full disk degrades accounting rather than failing a request
+// the backend already served. pr.keyName is empty until API-key auth lands,
+// which reads as the "(unattributed)" row in reports.
+func (a *Application) recordUsage(pr *proxyRequest, duration time.Duration) {
+	if a.usageRecorder == nil {
+		return
+	}
+	status := pr.upstreamStatus
+	if status == 0 {
+		if pr.hadError {
+			status = http.StatusBadGateway
+		} else {
+			status = http.StatusOK
+		}
+	}
+	rec := usage.Record{
+		TS:           pr.stats.EndTime,
+		Key:          pr.keyName,
+		Model:        pr.model,
+		Endpoint:     pr.stats.EndpointName,
+		EndpointType: pr.stats.EndpointType,
+		Status:       status,
+		Stream:       pr.isStreaming || pr.stats.IsStreaming,
+		DurationMS:   duration.Milliseconds(),
+		RequestID:    pr.stats.RequestID,
+	}
+	if rec.TS.IsZero() {
+		rec.TS = time.Now()
+	}
+	if pm := pr.stats.ProviderMetrics; pm != nil {
+		rec.PromptTokens = int(pm.InputTokens)
+		rec.CompletionTokens = int(pm.OutputTokens)
+		rec.TotalTokens = int(pm.TotalTokens)
+	}
+	a.usageRecorder.Record(rec)
 }
 
 // appendProviderMetricFields adds the backend-reported usage fields that are worth an INFO line.

@@ -192,6 +192,24 @@ logging:
   format: "json"  # json, text
   output: "stdout"  # stdout, file
 
+# Per-request usage log. Disabled by default; when enabled it writes one JSON
+# line per completed proxied request (key name, model, endpoint, token counts)
+# to a per-UTC-day file, rotates at the day boundary, and appends a per-day
+# aggregate to usage-summary.jsonl.
+#
+# The token counts come from the backend's own response (the profiles already
+# extract $.usage.* into provider metrics), and streaming requests are sent
+# stream_options.include_usage=true automatically so the final usage chunk is
+# present. Summaries are kept forever; raw day files are swept after
+# retention_days.
+usage:
+  enabled: false
+  dir: "./usage"                # created 0700; files are 0600
+  instance: "olla"              # stamped on every record
+  retention_days: 14            # raw day files; 0 keeps everything
+  flush_interval: 5s            # bounds how much a crash can lose
+  summarize_on_start: true      # backfill a summary for any missed day
+
 engineering:
   show_nerdstats: false
 

@@ -201,6 +201,12 @@ func (h *RetryHandler) ExecuteWithRetry(
 	if err != nil {
 		return err
 	}
+	// The request-side stream flag is what the usage log reports. The
+	// response-side mode (AutoDetectStreamingMode) decides flushing and is not
+	// the same question.
+	if StreamsRequest(bodyBytes) {
+		stats.IsStreaming = true
+	}
 
 	// Wrap the writer so we can detect when bytes have been committed to the client.
 	tracker := NewResponseStartedWriter(w)
@@ -323,6 +329,14 @@ func (h *RetryHandler) preserveRequestBody(r *http.Request) ([]byte, error) {
 
 	if err := r.Body.Close(); err != nil {
 		h.logger.Warn("Failed to close original request body", "error", err)
+	}
+
+	// Ask for a usage chunk on streaming requests, so the metrics extractor has
+	// token counts to record. Done once here, on the bytes every attempt is
+	// armed from, so retries forward the same transformed body.
+	if transformed := EnsureStreamUsage(bodyBytes); !bytes.Equal(transformed, bodyBytes) {
+		bodyBytes = transformed
+		r.ContentLength = int64(len(bodyBytes))
 	}
 
 	// Recreate the body for the first attempt

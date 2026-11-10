@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/usage"
 	"github.com/thushan/olla/internal/app/handlers"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/app/middleware"
@@ -52,6 +53,9 @@ type HTTPService struct {
 	proxySvc         *ProxyServiceWrapper
 	discoverySvc     *DiscoveryService
 	securitySvc      *SecurityService
+	// usageRecorder is nil unless usage logging is enabled. It is closed on
+	// shutdown so buffered records are flushed.
+	usageRecorder usage.Recorder
 }
 
 // NewHTTPService creates a new HTTP service
@@ -145,6 +149,37 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	// Wire sticky session stats if enabled - proxySvc holds the wrapper.
 	if s.proxySvc != nil {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
+	}
+
+	// Usage logging: created here so the recorder's lifetime matches the
+	// server's, and closed in Stop so buffered records are flushed. A failure to
+	// open the usage directory fails startup rather than silently disabling
+	// accounting: an operator who enabled it wants to know.
+	if s.fullConfig.Usage.Enabled {
+		rec, err := usage.New(usage.Options{
+			Dir:           s.fullConfig.Usage.Dir,
+			Instance:      s.fullConfig.Usage.Instance,
+			RetentionDays: s.fullConfig.Usage.RetentionDays,
+			FlushInterval: s.fullConfig.Usage.FlushInterval,
+			Logger:        s.logger,
+		})
+		if err != nil {
+			return fmt.Errorf("usage logging: %w", err)
+		}
+		s.usageRecorder = rec
+		s.application.SetUsageRecorder(rec)
+		if s.fullConfig.Usage.SummarizeOnStart {
+			if err := usage.CatchUp(s.fullConfig.Usage.Dir, time.Now(), s.logger); err != nil {
+				// Not fatal: the raw files are intact and the next rotation
+				// retries the summarise. A hard failure here would take down a
+				// server over accounting.
+				s.logger.Warn("usage: catch-up summarise failed", "error", err)
+			}
+		}
+		s.logger.Info("Usage logging enabled",
+			"dir", s.fullConfig.Usage.Dir,
+			"instance", s.fullConfig.Usage.Instance,
+			"retention_days", s.fullConfig.Usage.RetentionDays)
 	}
 
 	// Wire real security adapters so non-proxy routes get size validation.
@@ -336,6 +371,14 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 	// After the listener drains, so rejections that arrived during shutdown are counted.
 	if s.application != nil {
 		defer s.application.FlushRejectLogs()
+	}
+
+	// Flush and close the usage log after the server stops accepting requests,
+	// so no in-flight request can record into a closed writer.
+	if s.usageRecorder != nil {
+		if err := s.usageRecorder.Close(); err != nil {
+			s.logger.Warn("usage: close failed", "error", err)
+		}
 	}
 
 	if s.server != nil {

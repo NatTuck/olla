@@ -31,12 +31,71 @@ type Config struct {
 	Filename      string              `yaml:"-"`
 	UnknownKeys   []UnknownKey        `yaml:"-"` // keys in the file that nothing reads
 	Dashboard     DashboardConfig     `yaml:"dashboard"`
+	Usage         UsageConfig         `yaml:"usage"`
 	Translators   TranslatorsConfig   `yaml:"translators"`
 	ModelRegistry ModelRegistryConfig `yaml:"model_registry"`
 	Discovery     DiscoveryConfig     `yaml:"discovery"`
 	Server        ServerConfig        `yaml:"server"`
 	Proxy         ProxyConfig         `yaml:"proxy"`
 	Engineering   EngineeringConfig   `yaml:"engineering"`
+}
+
+// UsageConfig controls the append-only JSONL usage log.
+//
+// One file per UTC day (usage-YYYY-MM-DD.jsonl), rotated at the day boundary,
+// with a per-day summary appended to usage-summary.jsonl. The log exists so
+// per-consumer accounting does not depend on a database or on an external log
+// pipeline: each line is one completed request (key, model, endpoint, token
+// counts). Summaries are the durable, queryable shape; raw day files are the
+// short-retention detail.
+//
+// Disabled by default: a deployment that has not opted in writes nothing.
+type UsageConfig struct {
+	// Enabled turns the recorder on. When false, Record is a no-op and no
+	// files are created.
+	Enabled bool `yaml:"enabled"`
+
+	// Dir holds the raw day files, the summary file, and the .summarized
+	// marker directory. Created 0700 on first use.
+	Dir string `yaml:"dir"`
+
+	// Instance is stamped on every record, so rows from an edge instance and a
+	// pool instance can be told apart after they are merged.
+	Instance string `yaml:"instance"`
+
+	// RetentionDays is how long raw day files are kept before the rotation
+	// sweep deletes them. Summaries are kept forever. Zero disables the sweep.
+	RetentionDays int `yaml:"retention_days"`
+
+	// FlushInterval bounds how long a record can sit in the buffered writer.
+	// Shutdown and rotation flush unconditionally.
+	FlushInterval time.Duration `yaml:"flush_interval"`
+
+	// SummarizeOnStart backfills a summary for any completed day that has no
+	// marker yet: a process that was down across midnight, or a first run over
+	// day files written before summaries existed.
+	SummarizeOnStart bool `yaml:"summarize_on_start"`
+}
+
+// Validate checks the usage log's settings. Disabled usage config validates
+// clean so an off switch never forces the operator to fill in the rest.
+func (c *UsageConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.Dir) == "" {
+		return errors.New("usage.dir must not be empty when usage is enabled")
+	}
+	if strings.TrimSpace(c.Instance) == "" {
+		return errors.New("usage.instance must not be empty when usage is enabled")
+	}
+	if c.RetentionDays < 0 {
+		return fmt.Errorf("usage.retention_days must be >= 0 (0 keeps every raw day file), got %d", c.RetentionDays)
+	}
+	if c.FlushInterval <= 0 {
+		return errors.New("usage.flush_interval must be > 0 when usage is enabled")
+	}
+	return nil
 }
 
 // CorsConfig controls browser cross-origin access to the Olla API.

@@ -15,6 +15,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/adapter/translator"
 	"github.com/thushan/olla/internal/adapter/translator/anthropic"
+	"github.com/thushan/olla/internal/adapter/usage"
 	"github.com/thushan/olla/internal/app/middleware"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
@@ -148,6 +149,10 @@ type Application struct {
 	// closure so the handler layer does not need to import the balancer package.
 	stickyStatsFn func() *balancer.StickyStats
 	aliasResolver *registry.AliasResolver
+	// usageRecorder receives one record per completed proxied request. It is
+	// nil when usage logging is disabled; recordUsage handles that case, so
+	// callers never branch on configuration.
+	usageRecorder usage.Recorder
 	rejectLog     *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
@@ -305,6 +310,12 @@ func (a *Application) GetProfileLookup() translator.ProfileLookup {
 // Called by HTTPService when sticky sessions are enabled.
 func (a *Application) SetStickyStatsFn(fn func() *balancer.StickyStats) {
 	a.stickyStatsFn = fn
+}
+
+// SetUsageRecorder wires in the usage recorder after construction. Called by
+// HTTPService when usage logging is enabled; leaving it unset disables recording.
+func (a *Application) SetUsageRecorder(rec usage.Recorder) {
+	a.usageRecorder = rec
 }
 
 // SetSecurityAdapters wires the real security.Adapters into the handlers-layer

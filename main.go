@@ -57,6 +57,14 @@ var (
 	showVersion        bool
 	configFile         string
 	validateConfigFlag bool
+
+	// Usage log operations. These run and exit without starting the server, so
+	// they work on a host that is not (or must not be) serving requests.
+	usageSummarizeFlag bool
+	usageReportFlag    bool
+	usageGroupBy       string
+	usageFrom          string
+	usageTo            string
 )
 
 func init() {
@@ -65,6 +73,11 @@ func init() {
 	flag.StringVar(&configFile, "c", "", "Config file path")
 	flag.StringVar(&configFile, "config", "", "Config file path")
 	flag.BoolVar(&validateConfigFlag, "validate-config", false, "Validate config.yaml, models.yaml and profiles, then exit without starting the server")
+	flag.BoolVar(&usageSummarizeFlag, "usage-summarize", false, "Write the per-day usage summaries for any completed day missing one, then exit")
+	flag.BoolVar(&usageReportFlag, "usage-report", false, "Print the grouped usage report for a day range, then exit")
+	flag.StringVar(&usageGroupBy, "usage-group-by", "key", "Usage report grouping: key or provider")
+	flag.StringVar(&usageFrom, "usage-from", "", "Usage report start day (YYYY-MM-DD, default: 7 days before --usage-to)")
+	flag.StringVar(&usageTo, "usage-to", "", "Usage report end day (YYYY-MM-DD, default: today)")
 }
 func main() {
 	// flag.Parse must run here, not in init(): init() runs under `go test` too,
@@ -182,6 +195,15 @@ func main() {
 
 	warnUnknownKeys(styledLogger.Warn, cfg.UnknownKeys)
 	warnDeprecatedProxyRetry(styledLogger.Warn, cfg)
+
+	// Usage log operations exit before any service starts: they only touch the
+	// usage directory, so they are safe on a host that is also serving.
+	if usageSummarizeFlag {
+		os.Exit(runUsageSummarize(cfg, styledLogger))
+	}
+	if usageReportFlag {
+		os.Exit(runUsageReport(cfg, usageGroupBy, usageFrom, usageTo, styledLogger))
+	}
 
 	// Create and start service manager
 	serviceManager, err := app.CreateAndStartServiceManager(ctx, cfg, styledLogger)

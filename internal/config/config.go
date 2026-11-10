@@ -27,6 +27,14 @@ const (
 	DefaultLoadBalancer      = "least-connections"
 	DefaultModelRegistryType = "memory"
 	DefaultDiscoveryType     = "static"
+
+	// Usage log defaults. The recorder is off unless explicitly enabled; when
+	// enabled these keep a single instance's output bounded and self-describing
+	// without any extra configuration.
+	DefaultUsageDir           = "./usage"
+	DefaultUsageInstance      = "olla"
+	DefaultUsageRetentionDays = 14
+	DefaultUsageFlushInterval = 5 * time.Second
 )
 
 // ptrInt returns a pointer to the given int value.
@@ -148,6 +156,14 @@ func DefaultConfig() *Config {
 			Format: "json",
 			Output: "stdout",
 		},
+		Usage: UsageConfig{
+			Enabled:          false,
+			Dir:              DefaultUsageDir,
+			Instance:         DefaultUsageInstance,
+			RetentionDays:    DefaultUsageRetentionDays,
+			FlushInterval:    DefaultUsageFlushInterval,
+			SummarizeOnStart: true,
+		},
 		Engineering: EngineeringConfig{
 			ShowNerdStats: false,
 		},
@@ -233,6 +249,10 @@ func (c *Config) Validate() error {
 
 	if err := c.Dashboard.Validate(); err != nil {
 		return err
+	}
+
+	if err := c.Usage.Validate(); err != nil {
+		return fmt.Errorf("usage config invalid: %w", err)
 	}
 
 	return nil

@@ -1,7 +1,9 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -141,6 +143,42 @@ func (e *Extractor) ExtractFromChunk(ctx context.Context, chunk []byte, provider
 	return e.ExtractMetrics(ctx, chunk, nil, providerName)
 }
 
+// documentOf returns the JSON document to extract from.
+//
+// A streamed response is SSE-framed ("data: {...}\n\n"), which is not a JSON
+// document, so a tail that contains the final usage event plus the [DONE]
+// sentinel would otherwise yield nothing. When the buffer is not valid JSON we
+// fall back to the last data: payload that is; the usage event is the last JSON
+// object a backend sends, and it arrives immediately before [DONE].
+func documentOf(data []byte) []byte {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || json.Valid(trimmed) {
+		return data
+	}
+	if payload := lastSSEPayload(trimmed); payload != nil {
+		return payload
+	}
+	return data
+}
+
+// lastSSEPayload returns the last "data: <json>" payload in an SSE buffer, or
+// nil when there is none (for example a buffer holding only "[DONE]").
+func lastSSEPayload(data []byte) []byte {
+	var last []byte
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
+		}
+		payload := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(payload) == 0 || !json.Valid(payload) {
+			continue
+		}
+		last = payload
+	}
+	return last
+}
+
 // doExtract performs the actual extraction using gjson for speed
 func (e *Extractor) doExtract(data []byte, headers http.Header, providerName string) *domain.ProviderMetrics {
 	if len(data) == 0 && headers == nil {
@@ -171,7 +209,7 @@ func (e *Extractor) doExtract(data []byte, headers http.Header, providerName str
 	// Parse JSON once using gjson (much faster than encoding/json)
 	var jsonResult gjson.Result
 	if len(data) > 0 && metricsConfig.Source != "response_headers" {
-		jsonResult = gjson.ParseBytes(data)
+		jsonResult = gjson.ParseBytes(documentOf(data))
 		if !jsonResult.Exists() {
 			return nil
 		}

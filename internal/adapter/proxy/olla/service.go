@@ -326,7 +326,7 @@ func (s *Service) streamResponse(clientCtx, upstreamCtx context.Context, w http.
 	for {
 		// Check for context cancellation
 		if err := s.checkContexts(clientCtx, upstreamCtx, readDeadline, readTimeout, state, rlog); err != nil {
-			return state.totalBytes, state.lastChunk, err
+			return state.totalBytes, state.tail(), err
 		}
 
 		// Reset timer for next read (drain if already fired to prevent race)
@@ -344,10 +344,10 @@ func (s *Service) streamResponse(clientCtx, upstreamCtx context.Context, w http.
 		// Read and process data
 		if err := s.processStreamData(resp, buffer, state, w, isStreaming, rc, rlog); err != nil {
 			if errors.Is(err, io.EOF) {
-				return state.totalBytes, state.lastChunk, nil
+				return state.totalBytes, state.tail(), nil
 			}
 			rlog.Debug("read error during streaming", "error", err, "bytes_read", state.totalBytes)
-			return state.totalBytes, state.lastChunk, err
+			return state.totalBytes, state.tail(), err
 		}
 	}
 }

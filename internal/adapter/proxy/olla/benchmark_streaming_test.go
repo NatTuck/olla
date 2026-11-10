@@ -28,18 +28,11 @@ func BenchmarkStreamingLastChunk(b *testing.B) {
 				Body: io.NopCloser(bytes.NewReader(data)),
 			}
 
-			// Simulate EOF read (last chunk scenario)
-			n, err := resp.Body.Read(buffer)
+			// Rolling tail capture: every read is appended, so the usage
+			// event survives even when [DONE] arrives in its own write.
+			n, _ := resp.Body.Read(buffer)
 			if n > 0 {
-				if errors.Is(err, io.EOF) {
-					if n <= len(state.lastChunkBuf) {
-						copy(state.lastChunkBuf[:], buffer[:n])
-						state.lastChunk = state.lastChunkBuf[:n]
-					} else {
-						state.lastChunk = make([]byte, n)
-						copy(state.lastChunk, buffer[:n])
-					}
-				}
+				state.appendTail(buffer[:n])
 				w.Write(buffer[:n])
 			}
 		}
@@ -63,17 +56,11 @@ func BenchmarkStreamingLastChunk(b *testing.B) {
 				Body: io.NopCloser(bytes.NewReader(data)),
 			}
 
-			n, err := resp.Body.Read(buffer)
+			// Rolling tail capture: every read is appended, so the usage
+			// event survives even when [DONE] arrives in its own write.
+			n, _ := resp.Body.Read(buffer)
 			if n > 0 {
-				if errors.Is(err, io.EOF) {
-					if n <= len(state.lastChunkBuf) {
-						copy(state.lastChunkBuf[:], buffer[:n])
-						state.lastChunk = state.lastChunkBuf[:n]
-					} else {
-						state.lastChunk = make([]byte, n)
-						copy(state.lastChunk, buffer[:n])
-					}
-				}
+				state.appendTail(buffer[:n])
 				w.Write(buffer[:n])
 			}
 		}
@@ -97,18 +84,11 @@ func BenchmarkStreamingLastChunk(b *testing.B) {
 				Body: io.NopCloser(bytes.NewReader(data)),
 			}
 
-			n, err := resp.Body.Read(buffer)
+			// Rolling tail capture: every read is appended, so the usage
+			// event survives even when [DONE] arrives in its own write.
+			n, _ := resp.Body.Read(buffer)
 			if n > 0 {
-				if errors.Is(err, io.EOF) {
-					if n <= len(state.lastChunkBuf) {
-						copy(state.lastChunkBuf[:], buffer[:n])
-						state.lastChunk = state.lastChunkBuf[:n]
-					} else {
-						// Fallback allocation for oversized chunks
-						state.lastChunk = make([]byte, n)
-						copy(state.lastChunk, buffer[:n])
-					}
-				}
+				state.appendTail(buffer[:n])
 				w.Write(buffer[:n])
 			}
 		}

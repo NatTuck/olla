@@ -2,9 +2,7 @@ package olla
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -15,11 +13,39 @@ import (
 // streamState manages the state during streaming
 type streamState struct {
 	disconnectTime       time.Time
-	lastChunk            []byte
 	totalBytes           int
 	bytesAfterDisconnect int
-	lastChunkBuf         [8192]byte
-	clientDisconnected   bool
+	// lastChunkLen/lastChunkBuf hold a rolling tail of the response body for
+	// metrics extraction. Keeping only the final read was wrong for streamed
+	// responses: the usage event arrives near the end, but a separate [DONE]
+	// write is frequently the last read on its own, so the usage chunk was
+	// dropped and token counts came back as zero. Sherpa already keeps a
+	// rolling 8 KiB tail for exactly this reason.
+	lastChunkLen       int
+	lastChunkBuf       [8192]byte
+	clientDisconnected bool
+}
+
+// tail returns the rolling response tail for metrics extraction.
+func (s *streamState) tail() []byte { return s.lastChunkBuf[:s.lastChunkLen] }
+
+// appendTail appends p to the rolling tail, keeping at most the last
+// len(lastChunkBuf) bytes. Allocation-free: the fixed buffer is shifted in
+// place, so a long stream costs no GC pressure.
+func (s *streamState) appendTail(p []byte) {
+	max := len(s.lastChunkBuf)
+	if len(p) >= max {
+		copy(s.lastChunkBuf[:], p[len(p)-max:])
+		s.lastChunkLen = max
+		return
+	}
+	if s.lastChunkLen+len(p) > max {
+		drop := s.lastChunkLen + len(p) - max
+		copy(s.lastChunkBuf[:], s.lastChunkBuf[drop:s.lastChunkLen])
+		s.lastChunkLen = max - len(p)
+	}
+	copy(s.lastChunkBuf[s.lastChunkLen:], p)
+	s.lastChunkLen += len(p)
 }
 
 // handleClientDisconnect processes client disconnection during streaming
@@ -86,20 +112,9 @@ func (s *Service) checkContexts(clientCtx, upstreamCtx context.Context, readDead
 func (s *Service) processStreamData(resp *http.Response, buffer []byte, state *streamState, w http.ResponseWriter, isStreaming bool, rc *http.ResponseController, rlog logger.StyledLogger) error {
 	n, err := resp.Body.Read(buffer)
 	if n > 0 {
-		// Only keep last chunk when we hit EOF (for metrics extraction)
-		// OLLA-221: large allocations per s tream adds GC Pressure over time
-		// using a pre-allocated buffer to avoid heap allocation on hot path
-		if errors.Is(err, io.EOF) {
-			if n <= len(state.lastChunkBuf) {
-				// most likely case is the chunk fits in pre-allocated buffer
-				copy(state.lastChunkBuf[:], buffer[:n])
-				state.lastChunk = state.lastChunkBuf[:n]
-			} else {
-				// rarer r case: chunk exceeds 8KB, fallback to allocation
-				state.lastChunk = make([]byte, n)
-				copy(state.lastChunk, buffer[:n])
-			}
-		}
+		// OLLA-221: keep the rolling tail allocation-free (fixed buffer, in-place
+		// shift) so a long stream adds no GC pressure on the hot path.
+		state.appendTail(buffer[:n])
 
 		// Handle data write
 		if !state.clientDisconnected {
