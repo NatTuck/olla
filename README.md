@@ -1,3 +1,15 @@
+Nat's Authenticated Olla Fork
+
+- LiteLLM / BiFrost were too heavyweight and didn't manage dynamic providers /
+passing through non-standard metadata (like max_model_len).
+- But I still want key auth and some usage tracking for multiple users (or
+apps).
+- And I want to harden this a bit so I can expose it publicly.
+
+--
+
+Forked from: https://github.com/thushan/olla
+
 <div align="center">
     <img src="assets/images/banner.png" width="480" height="249" alt="Olla - Smart LLM Load Balancer & Proxy" />
   <p>
