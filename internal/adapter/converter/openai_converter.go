@@ -15,10 +15,15 @@ type OpenAIModelResponse struct {
 
 // OpenAIModelData represents a single model in OpenAI format
 type OpenAIModelData struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	OwnedBy string `json:"owned_by"`
-	Created int64  `json:"created"`
+	// MaxModelLen carries the context window in vLLM's spelling. The OpenAI
+	// schema has no such field, but vLLM itself emits it and a gateway that
+	// lists models from here (Bifrost, for one) reads it, so a self-hosted
+	// model's context length survives the hop instead of being dropped.
+	MaxModelLen *int64 `json:"max_model_len,omitempty"`
+	ID          string `json:"id"`
+	Object      string `json:"object"`
+	OwnedBy     string `json:"owned_by"`
+	Created     int64  `json:"created"`
 }
 
 // OpenAIConverter converts models to OpenAI-compatible format
@@ -61,9 +66,10 @@ func (c *OpenAIConverter) convertModel(model *domain.UnifiedModel) OpenAIModelDa
 	}
 
 	return OpenAIModelData{
-		ID:      modelID,
-		Object:  "model",
-		Created: time.Now().Unix(),
-		OwnedBy: "olla",
+		ID:          modelID,
+		Object:      "model",
+		Created:     time.Now().Unix(),
+		OwnedBy:     "olla",
+		MaxModelLen: model.MaxContextLength,
 	}
 }

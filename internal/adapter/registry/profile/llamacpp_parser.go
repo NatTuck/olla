@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"time"
 
+	jsoniter "github.com/json-iterator/go"
+	"github.com/tidwall/gjson"
+
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -25,6 +28,12 @@ func (p *llamaCppParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 			ID      string `json:"id"`
 			OwnedBy string `json:"owned_by"`
 			Created int64  `json:"created"`
+			// llama.cpp reports the context window in meta, not as the vLLM-style
+			// max_model_len. Decoded as raw bytes and read with gjson because
+			// upstream metadata types change independently (and can be absent,
+			// null, a string, or a bool): a typed struct would make one odd
+			// field fail the whole model list.
+			Meta jsoniter.RawMessage `json:"meta"`
 		} `json:"data"`
 	}
 	const LlamaCpp = "llamacpp"
@@ -54,6 +63,20 @@ func (p *llamaCppParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 		if model.Created > 0 {
 			createdTime := time.Unix(model.Created, 0)
 			details.ModifiedAt = &createdTime
+		}
+
+		// Context window: prefer the configured window (n_ctx) over the training
+		// window (n_ctx_train), which older builds may be the only source of.
+		if len(model.Meta) > 0 {
+			meta := gjson.ParseBytes(model.Meta)
+			ctx := meta.Get("n_ctx").Int()
+			if ctx <= 0 {
+				ctx = meta.Get("n_ctx_train").Int()
+			}
+			if ctx > 0 {
+				length := ctx
+				details.MaxContextLength = &length
+			}
 		}
 
 		// Extract publisher from OwnedBy field
