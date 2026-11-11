@@ -16,14 +16,36 @@ edge (`llm.kunguru.net` on drongo) is its only consumer plus the operator.
 | profiles | `/etc/olla/profiles` (`OLLA_PROFILES_DIR`; a packaged deployment has no repo to be relative to) |
 | usage | `/var/lib/olla/usage` (0700 olla) |
 | dashboard | enabled, password login, `https://raven.ferrus.net/internal/ui/` |
-| nginx | `raven-bifrost` vhost now proxies `/` and legacy `/v1/` to `127.0.0.1:40114`, overwrites `X-Forwarded-For`, 900s timeouts. Backup: `/etc/nginx/sites-available/raven-bifrost.pre-olla` |
+| nginx | `raven-bifrost` vhost now proxies `/` and legacy `/v1/` to `127.0.0.1:40114`, overwrites `X-Forwarded-For`, 1800s timeouts. Backup: `/etc/nginx/sites-available/raven-bifrost.pre-olla` |
 | bifrost | container **stopped**, `--restart=no`; data still at `/etc/bifrost` |
 
 Endpoints: `typhon:8003`, `typhon:8004`, `kraken:9931` (vLLM, all serving
 `realderpz/Swift-1.5-Qwen3.8-27B-FP8` — one unified model, so Olla balances and
 fails over between them), `pegasus:9931` (llama.cpp,
-`ukisai/Swift-1.5-Qwen3.8-27B-GGUF:Q4_K_M`), `typhon:8002` (down; priority 50 so
-it rejoins when it comes back).
+`ukisai/Swift-1.5-Qwen3.8-27B-GGUF:Q4_K_M`), `kraken:8095` (llama.cpp, the
+`strata` server, `qwen3.8-flash-next-unsloth-ud-q5_k_xl`, 262144 context, vision
+capable), `typhon:8002` (down; priority 50 so it rejoins when it comes back).
+
+### kraken:8095 (strata)
+
+`strata` speaks llama.cpp's wire format (`/health`, `/props`, `/slots`,
+`/v1/models` with `meta.n_ctx`), so it uses the `llamacpp` profile and inherits
+the `meta.n_ctx` context parsing: the catalogue reports `max_model_len: 262144`
+rather than the profile's `*qwen*` 32k pattern.
+
+`/v1/*` requires a bearer token; `/health` is open. The token lives in
+`/etc/olla/strata-token` (0600 olla) and the endpoint uses `auth.type: bearer`
+with `token_file`, so Olla attaches it to model discovery, health checks and
+proxied requests alike. Inline credentials would have put the key in
+`/etc/olla/config.yaml` (0640 root:olla) and in this document.
+
+Health check is `/health` rather than `/v1/models`: it answers without a token and
+is what the server itself reports liveness on. 12 slots (`/props`).
+
+Streaming responses from llama.cpp carry no `usage` block, so `stream_options:
+include_usage` is ignored and streamed requests record zero tokens in the usage
+log. Non-streamed requests record normally.
+
 
 ## Why the edge needed almost no change
 
