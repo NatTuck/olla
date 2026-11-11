@@ -60,6 +60,24 @@ cutover); it must be updated to match, or the next
 - `--security-report`: `exposure: PUBLIC`, auth enabled, password login enabled,
   metrics token-gated, verdict 0.
 
+## Latency budget
+
+The default `proxy.response_header_timeout` of 30s is not enough for this model.
+vLLM sends no response headers until prefill finishes, and `typhon-8003` prefills
+at ~3.8-4.0k tokens/second (measured: 2,376 tokens in 0.77s, 9,474 in 2.53s,
+28,376 in 7.45s, streamed, time to first chunk). A 255k-token prompt therefore
+costs ~64s before the first byte, and Hermes' 200k compaction threshold implies
+~50s as the steady-state worst case.
+
+Both instances set `response_header_timeout: 300s` (nginx is at 900s), which is
+4.5x the worst-case prefill. Anything lower silently caps usable context: 30s
+works out to about 110k tokens, so every longer turn fails regardless of backend
+health. See `docs/spec/edge-cutover.md` for the full table.
+
+With only `typhon-8003` alive, prefill is a single 4k/s pipe shared by every
+tenant, so two concurrent long turns serialise. Bringing up `typhon-8004` and
+`kraken-9931` doubles and quadruples that; it matters more than any proxy knob.
+
 ## Rollback
 
 ```bash

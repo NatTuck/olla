@@ -90,19 +90,48 @@ Bifrost's data was not modified, so its keys and providers are exactly as before
 ## Post-cutover fix: response-header timeout
 
 The first agent turns failed with `502 ... circuit breaker open: endpoint raven`.
-Raven was answering, but each turn took ~30.07s to its first token (a reasoning
-model on a large agent prompt), and vLLM sends no response headers until then.
-Olla's default `proxy.response_header_timeout` is 30s, so the edge abandoned the
-connection at 30.0s, recorded five failures, and opened the circuit breaker —
-after which every request failed fast.
+Raven was answering, but each turn took ~30.07s to its first token, and vLLM
+sends no response headers until prefill completes. Olla's default
+`proxy.response_header_timeout` is 30s, so the edge abandoned the connection at
+30.0s, recorded five failures, and opened the circuit breaker, after which every
+request failed fast.
 
-Both instances now set `response_header_timeout: 300s` (nginx was already at
-900s). Verified with an agent-sized streamed request: 200, headers at 29.5s.
+Measured prefill on `typhon-8003` (`Swift-1.5-Qwen3.8-27B-FP8`, streamed,
+`max_tokens: 1`, time to first chunk):
+
+| prompt tokens | first chunk |
+|---|---|
+| 2,376 | 0.77s |
+| 9,474 | 2.53s |
+| 28,376 | 7.45s |
+
+That is ~3.8-4.0k tokens/second, flat across the range. The budget that follows:
+
+| prompt tokens | prefill |
+|---|---|
+| 32k | 8s |
+| 64k | 16s |
+| 110k | 28s |
+| 128k | 32s |
+| 200k | 50s |
+| 255k | 64s |
+
+So the 30s default capped the usable prompt at roughly 110k tokens: any turn
+longer than that failed every time, regardless of backend health. Hermes
+compacts at 200k (`codex_responses_compact_threshold: 200000`), and the model
+window is 256k, so 50-64s of prefill is the steady-state worst case for a long
+agent session, and that is exactly what a 30s header timeout cannot survive.
+
+Both instances now set `response_header_timeout: 300s`, which is 4.5x the
+worst-case 255k prefill and still inside nginx's 900s. Verified with an
+agent-sized streamed request: 200, headers at 29.5s.
 
 While diagnosing this: `kraken-9931`, `typhon-8004` and `typhon-8002` were
-refusing connections, so every request went to `typhon-8003` alone — no
-failover, and every turn pays that endpoint's first-token latency. That is a
-capacity issue on the inference hosts, not a proxy one.
+refusing connections, so every request went to `typhon-8003` alone. With one
+live endpoint there is no failover and no parallel prefill: two concurrent 200k
+turns serialise into ~100s for the second one, which the header timeout then
+absorbs but the client sees as slowness. That is a capacity issue on the
+inference hosts, not a proxy one.
 
 ## Follow-ups
 
