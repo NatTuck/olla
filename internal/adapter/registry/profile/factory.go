@@ -3,7 +3,9 @@ package profile
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/thushan/olla/internal/core/domain"
@@ -43,8 +45,22 @@ func NewFactory(profilesDir string) (*Factory, error) {
 	return factory, nil
 }
 
+// ProfilesDir is the directory provider profiles are loaded from:
+// $OLLA_PROFILES_DIR when set, otherwise ./config/profiles relative to the
+// working directory. A packaged deployment (a systemd unit, a container with a
+// read-only root) has no repo checkout to be relative to, so the override is
+// what makes vllm/sglang/lmdeploy available there; without it only the built-in
+// profiles (llamacpp, lm-studio, ollama, auto) resolve.
+func ProfilesDir() string {
+	if dir := strings.TrimSpace(os.Getenv("OLLA_PROFILES_DIR")); dir != "" {
+		return dir
+	}
+	return "./config/profiles"
+}
+
+// NewFactoryWithDefaults loads profiles from ProfilesDir.
 func NewFactoryWithDefaults() (*Factory, error) {
-	return NewFactory("./config/profiles")
+	return NewFactory(ProfilesDir())
 }
 
 func (f *Factory) GetProfile(platformType string) (domain.InferenceProfile, error) {
