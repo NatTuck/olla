@@ -87,6 +87,23 @@ sudo systemctl disable --now olla
 
 Bifrost's data was not modified, so its keys and providers are exactly as before.
 
+## Post-cutover fix: response-header timeout
+
+The first agent turns failed with `502 ... circuit breaker open: endpoint raven`.
+Raven was answering, but each turn took ~30.07s to its first token (a reasoning
+model on a large agent prompt), and vLLM sends no response headers until then.
+Olla's default `proxy.response_header_timeout` is 30s, so the edge abandoned the
+connection at 30.0s, recorded five failures, and opened the circuit breaker —
+after which every request failed fast.
+
+Both instances now set `response_header_timeout: 300s` (nginx was already at
+900s). Verified with an agent-sized streamed request: 200, headers at 29.5s.
+
+While diagnosing this: `kraken-9931`, `typhon-8004` and `typhon-8002` were
+refusing connections, so every request went to `typhon-8003` alone — no
+failover, and every turn pays that endpoint's first-token latency. That is a
+capacity issue on the inference hosts, not a proxy one.
+
 ## Follow-ups
 
 - Backfill `accounts.llm_key_hash` and implement the app change above.
