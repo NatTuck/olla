@@ -358,9 +358,9 @@ func TestSafeNext(t *testing.T) {
 }
 
 func TestSameOrigin(t *testing.T) {
-	mk := func(origin, referer string) *http.Request {
+	mk := func(host, origin, referer string) *http.Request {
 		r := httptest.NewRequest(http.MethodPost, LoginRoute, nil)
-		r.Host = "olla.example.net"
+		r.Host = host
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -369,17 +369,53 @@ func TestSameOrigin(t *testing.T) {
 		}
 		return r
 	}
-	if !sameOrigin(mk("", "")) {
-		t.Error("a request with no Origin/Referer should be allowed (curl)")
+
+	// Allowed: nothing to compare (curl), same host, same host with an explicit
+	// default port on either side, a case difference, a referer fallback, and an
+	// IPv6 literal.
+	allowed := []struct{ name, host, origin, referer string }{
+		{"no headers", "olla.example.net", "", ""},
+		{"same host", "olla.example.net", "https://olla.example.net", ""},
+		{"origin carries :443", "olla.example.net", "https://olla.example.net:443", ""},
+		{"host carries :443", "olla.example.net:443", "https://olla.example.net", ""},
+		{"origin carries :80 over http", "olla.example.net", "http://olla.example.net:80", ""},
+		{"case difference", "olla.example.net", "https://OLLA.Example.NET", ""},
+		{"referer fallback", "olla.example.net", "", "https://olla.example.net/internal/ui/login"},
+		{"ipv6 literal", "[::1]:40114", "http://[::1]:40114", ""},
 	}
-	if !sameOrigin(mk("https://olla.example.net", "")) {
-		t.Error("a same-origin post was rejected")
+	for _, c := range allowed {
+		if !sameOrigin(mk(c.host, c.origin, c.referer)) {
+			t.Errorf("%s: rejected (host=%q origin=%q referer=%q)", c.name, c.host, c.origin, c.referer)
+		}
 	}
-	if sameOrigin(mk("https://evil.example", "")) {
-		t.Error("a cross-origin post was allowed")
+
+	// Rejected: a genuinely different host, a host that merely ends with ours, and
+	// a cross-origin referer.
+	denied := []struct{ name, host, origin, referer string }{
+		{"different host", "olla.example.net", "https://evil.example", ""},
+		{"suffix trick", "olla.example.net", "https://notolla.example.net", ""},
+		{"prefix trick", "olla.example.net", "https://olla.example.net.evil.example", ""},
+		{"cross-origin referer", "olla.example.net", "", "https://evil.example/login"},
 	}
-	if sameOrigin(mk("", "https://evil.example/login")) {
-		t.Error("a cross-origin referer was allowed")
+	for _, c := range denied {
+		if sameOrigin(mk(c.host, c.origin, c.referer)) {
+			t.Errorf("%s: allowed (host=%q origin=%q referer=%q)", c.name, c.host, c.origin, c.referer)
+		}
+	}
+}
+
+func TestHostOnly(t *testing.T) {
+	cases := map[string]string{
+		"olla.example.net":     "olla.example.net",
+		"olla.example.net:443": "olla.example.net",
+		"127.0.0.1:40114":      "127.0.0.1",
+		"[::1]:40114":          "::1",
+		"[::1]":                "::1",
+	}
+	for in, want := range cases {
+		if got := hostOnly(in); got != want {
+			t.Errorf("hostOnly(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

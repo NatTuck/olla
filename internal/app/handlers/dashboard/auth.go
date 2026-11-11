@@ -328,10 +328,31 @@ func sameOrigin(r *http.Request) bool {
 		origin = r.Header.Get("Referer")
 	}
 	if origin == "" {
+		// curl, a health check, a script: nothing to compare against, and a
+		// browser cannot omit the header on a cross-site form post.
 		return true
 	}
 	host := originHost(origin)
-	return host == "" || strings.EqualFold(host, r.Host)
+	if host == "" {
+		return true
+	}
+	// Compare hostnames, ignoring an explicit port. A browser may send
+	// "https://host:443" while the Host header has no port (or vice versa), and a
+	// literal comparison rejects the operator's own login. The question this
+	// answers is "is this form post from a page on our host"; an attacker cannot
+	// serve a page on another port of our host, so the port adds nothing.
+	return strings.EqualFold(hostOnly(host), hostOnly(r.Host))
+}
+
+// hostOnly strips a :port suffix (and IPv6 brackets) from a host[:port] value.
+func hostOnly(value string) string {
+	if h, _, err := net.SplitHostPort(value); err == nil {
+		return h
+	}
+	if len(value) >= 2 && value[0] == '[' && value[len(value)-1] == ']' {
+		return value[1 : len(value)-1]
+	}
+	return value
 }
 
 // originHost extracts the host[:port] from an Origin/Referer value.
@@ -492,6 +513,16 @@ func (s *SessionAuth) renderLogin(w http.ResponseWriter, r *http.Request, status
 // handleLoginSubmit verifies the password and issues a session.
 func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
+		if s.log != nil {
+			origin := r.Header.Get("Origin")
+			if origin == "" {
+				origin = r.Header.Get("Referer")
+			}
+			// Log what was compared: without it a rejected login is an
+			// undiagnosable "cross-origin" page.
+			s.log.Warn("dashboard auth: cross-origin sign-in rejected",
+				"origin", origin, "host", r.Host, "client_ip", s.clientIP(r))
+		}
 		s.renderLogin(w, r, http.StatusForbidden, "cross-origin sign-in is not allowed")
 		return
 	}
