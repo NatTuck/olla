@@ -97,41 +97,64 @@ sends no response headers until prefill completes. Olla's default
 request failed fast.
 
 Measured prefill on `typhon-8003` (`Swift-1.5-Qwen3.8-27B-FP8`, streamed,
-`max_tokens: 1`, time to first chunk):
+`max_tokens: 1`, time to first chunk, unique content so the prefix cache cannot
+answer any of it):
 
-| prompt tokens | first chunk |
-|---|---|
-| 2,376 | 0.77s |
-| 9,474 | 2.53s |
-| 28,376 | 7.45s |
+| prompt tokens | cold prefill | rate |
+|---|---|---|
+| 46,819 | 20.0s | 2,340 tok/s |
+| 234,153 | 227.7s | 1,030 tok/s |
+| 46,819, sent again | 0.40s | prefix cache hit |
 
-That is ~3.8-4.0k tokens/second, flat across the range. The budget that follows:
+Prefill is **not** linear. Throughput halves between 47k and 234k context, because
+attention cost grows with the square of the prompt, so extrapolating from a short
+prompt understates a long one by 2-3x. A full 256k turn costs roughly 250-280s
+cold. The same prompt sent twice, on the same backend, costs 0.4s the second
+time: prefix caching is what makes an agent session usable at all, and it only
+works when consecutive turns reach the same backend.
 
-| prompt tokens | prefill |
-|---|---|
-| 32k | 8s |
-| 64k | 16s |
-| 110k | 28s |
-| 128k | 32s |
-| 200k | 50s |
-| 255k | 64s |
+That is why the 30s default was fatal here: it capped the usable prompt at
+roughly 70k tokens, so every long agent turn failed regardless of backend
+health, and Hermes compacts at 200k (`codex_responses_compact_threshold: 200000`)
+inside a 256k window.
 
-So the 30s default capped the usable prompt at roughly 110k tokens: any turn
-longer than that failed every time, regardless of backend health. Hermes
-compacts at 200k (`codex_responses_compact_threshold: 200000`), and the model
-window is 256k, so 50-64s of prefill is the steady-state worst case for a long
-agent session, and that is exactly what a 30s header timeout cannot survive.
-
-Both instances now set `response_header_timeout: 300s`, which is 4.5x the
-worst-case 255k prefill and still inside nginx's 900s. Verified with an
-agent-sized streamed request: 200, headers at 29.5s.
+Both instances now set `response_header_timeout: 600s`, which covers a cold 255k
+prefill (about 270s) with 2x headroom and sits inside nginx's 1800s. A 1M-context
+model would need about 70 minutes cold on this hardware, so no header timeout
+should be sized for it: the only workable path is prefix-cache reuse, which makes
+backend affinity (sticky sessions) a correctness requirement rather than an
+optimisation.
 
 While diagnosing this: `kraken-9931`, `typhon-8004` and `typhon-8002` were
 refusing connections, so every request went to `typhon-8003` alone. With one
 live endpoint there is no failover and no parallel prefill: two concurrent 200k
-turns serialise into ~100s for the second one, which the header timeout then
-absorbs but the client sees as slowness. That is a capacity issue on the
-inference hosts, not a proxy one.
+turns serialise, and the second one waits for the first. That is a capacity issue
+on the inference hosts, not a proxy one.
+
+## Post-cutover fix: model lost between hops
+
+Every request relayed by the edge arrived at raven with no model, so raven routed
+it by capability to whichever endpoint came up next. Half the turns landed on
+`pegasus-9931` (llama.cpp, `Q4_K_M` GGUF) instead of `typhon-8003` (vLLM, FP8):
+different weights, different prefix cache, and a full cold prefill every turn.
+That is the 150-230s turns, not the timeout.
+
+Two defects, both fixed in the engine:
+
+- `prepareProxyRequest` built the outbound request with
+  `http.NewRequestWithContext`, which only infers `ContentLength` for a handful
+  of concrete reader types. Olla re-arms the body as an `io.NopCloser` or a
+  `MultiReader`, so the outbound request went out with no length and the edge
+  relayed large bodies chunked.
+- `BodyInspector.Inspect` returned early when `r.ContentLength == 0`, so a
+  chunked or length-less body was never inspected and never yielded a model.
+
+`core.NewProxyRequest` now carries the inbound length and transfer encoding
+across the hop, and the inspector gates on the body being absent rather than on
+its declared length. Verified: an edge-relayed request logs
+`routing_strategy: strict, routing_reason: model_found` and the requested model
+in raven's access log.
+
 
 ## Follow-ups
 

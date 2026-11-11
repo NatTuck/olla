@@ -70,7 +70,11 @@ func (bi *BodyInspector) Name() string {
 }
 
 func (bi *BodyInspector) Inspect(ctx context.Context, r *http.Request, profile *domain.RequestProfile) error {
-	if r.Body == nil || r.ContentLength == 0 {
+	// Gate on the body, not on ContentLength: a chunked request (ContentLength
+	// -1) or a body whose length the previous hop did not carry (ContentLength 0
+	// with a real body) still holds a model field, and skipping it routes the
+	// request model-lessly to whatever endpoint comes up next.
+	if r.Body == nil || r.Body == http.NoBody {
 		return nil
 	}
 

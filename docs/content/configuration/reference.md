@@ -200,7 +200,7 @@ proxy:
 | `connection_keep_alive` | duration | `30s` | TCP keep-alive interval for backend connections |
 | `response_timeout` | duration | `15m` | Response timeout |
 | `read_timeout` | duration | `10m` | Read timeout |
-| `response_header_timeout` | duration | `30s` | Max wait for the backend's first response header. Raise it for backends that load models on demand (e.g. Lemonade), where the first request blocks until the model is resident and the 30s default would abort the cold start. Raise it too for large prompts: a streamed completion sends no headers until prefill finishes, so at ~4k tokens/second a 100k-token prompt already needs 25s and a 256k one about 64s. |
+| `response_header_timeout` | duration | `30s` | Max wait for the backend's first response header. Raise it for backends that load models on demand (e.g. Lemonade), where the first request blocks until the model is resident and the 30s default would abort the cold start. Raise it too for large prompts: a streamed completion sends no headers until prefill finishes, and prefill is superlinear, so a 47k-token prompt costs ~20s while a 234k one costs ~230s on a mid-range GPU. |
 | `tls_handshake_timeout` | duration | `10s` | Maximum time allowed for a TLS handshake with a backend |
 
 Example:

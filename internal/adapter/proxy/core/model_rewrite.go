@@ -76,7 +76,9 @@ func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain
 		return
 	}
 
-	if r.Body == nil || r.ContentLength == 0 {
+	// A chunked or unknown-length body (ContentLength 0 or -1) still carries the
+	// model: only an absent body is nothing to rewrite.
+	if r.Body == nil || r.Body == http.NoBody {
 		return
 	}
 

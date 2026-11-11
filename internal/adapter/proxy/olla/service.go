@@ -284,7 +284,7 @@ func (s *Service) ProxyRequestToEndpoints(ctx context.Context, w http.ResponseWr
 // prepareProxyRequest creates and prepares the proxy request with headers.
 // endpoint is passed through so CopyHeaders can apply per-endpoint auth and custom headers.
 func (s *Service) prepareProxyRequest(ctx context.Context, r *http.Request, targetURL *url.URL, endpoint *domain.Endpoint, stats *ports.RequestStats) (*http.Request, error) {
-	proxyReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), r.Body)
+	proxyReq, err := core.NewProxyRequest(ctx, r, targetURL.String())
 	if err != nil {
 		return nil, err
 	}

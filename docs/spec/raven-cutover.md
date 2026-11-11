@@ -64,19 +64,28 @@ cutover); it must be updated to match, or the next
 
 The default `proxy.response_header_timeout` of 30s is not enough for this model.
 vLLM sends no response headers until prefill finishes, and `typhon-8003` prefills
-at ~3.8-4.0k tokens/second (measured: 2,376 tokens in 0.77s, 9,474 in 2.53s,
-28,376 in 7.45s, streamed, time to first chunk). A 255k-token prompt therefore
-costs ~64s before the first byte, and Hermes' 200k compaction threshold implies
-~50s as the steady-state worst case.
+at 2.3k tokens/second for a 47k prompt and 1.0k tokens/second for a 234k one
+(measured: 46,819 tokens in 20.0s, 234,153 in 227.7s, unique content, time to
+first chunk). Throughput halves as context grows because attention is quadratic,
+so a short prompt is a bad predictor of a long one.
 
-Both instances set `response_header_timeout: 300s` (nginx is at 900s), which is
-4.5x the worst-case prefill. Anything lower silently caps usable context: 30s
-works out to about 110k tokens, so every longer turn fails regardless of backend
-health. See `docs/spec/edge-cutover.md` for the full table.
+The same 46,819-token prompt sent twice costs 20.0s cold and 0.40s warm: prefix
+caching is what makes long agent turns usable, and it only pays off when
+consecutive turns reach the same backend.
 
-With only `typhon-8003` alive, prefill is a single 4k/s pipe shared by every
-tenant, so two concurrent long turns serialise. Bringing up `typhon-8004` and
-`kraken-9931` doubles and quadruples that; it matters more than any proxy knob.
+Both instances set `response_header_timeout: 600s` (nginx is at 1800s), which
+covers a cold 255k prefill of about 270s with 2x headroom. Anything lower
+silently caps usable context: 30s works out to about 70k tokens, so every longer
+turn fails regardless of backend health. A 1M-context model would need about 70
+minutes cold here, so it is not something a timeout can cover; the answer there
+is cache reuse, which makes backend affinity a requirement. See
+`docs/spec/edge-cutover.md` for the table and for the model-loss fix that was
+sending half the turns to the wrong backend.
+
+With only `typhon-8003` alive, prefill is a single pipe shared by every tenant,
+so two concurrent long turns serialise. Bringing up `typhon-8004` and
+`kraken-9931` matters more than any proxy knob.
+
 
 ## Rollback
 
