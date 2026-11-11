@@ -327,10 +327,12 @@ func sameOrigin(r *http.Request) bool {
 	if origin == "" {
 		origin = r.Header.Get("Referer")
 	}
-	if origin == "" {
-		// curl, a health check, a script: nothing to compare against, and a
-		// browser cannot omit the header on a cross-site form post.
-		return true
+	if origin == "" || strings.EqualFold(strings.TrimSpace(origin), "null") {
+		// No usable origin: a script (curl, a health check), or a browser that
+		// reports an opaque origin ("null") for its own form post - privacy
+		// hardening and some extensions do that. Fall back to Sec-Fetch-Site,
+		// which the browser sets and a page cannot forge.
+		return fetchSiteAllows(r)
 	}
 	host := originHost(origin)
 	if host == "" {
@@ -342,6 +344,20 @@ func sameOrigin(r *http.Request) bool {
 	// answers is "is this form post from a page on our host"; an attacker cannot
 	// serve a page on another port of our host, so the port adds nothing.
 	return strings.EqualFold(hostOnly(host), hostOnly(r.Host))
+}
+
+// fetchSiteAllows is the fallback when the Origin header is absent or opaque.
+// Sec-Fetch-Site is set by the browser itself ("same-origin" for our own form
+// post, "cross-site" for an attacker's page), so it is a stronger signal than a
+// missing or null Origin. An absent header (curl) is allowed: a non-browser
+// client that has the password is not a CSRF concern.
+func fetchSiteAllows(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
+	case "", "same-origin", "none":
+		return true
+	default:
+		return false
+	}
 }
 
 // hostOnly strips a :port suffix (and IPv6 brackets) from a host[:port] value.
@@ -521,7 +537,9 @@ func (s *SessionAuth) handleLoginSubmit(w http.ResponseWriter, r *http.Request) 
 			// Log what was compared: without it a rejected login is an
 			// undiagnosable "cross-origin" page.
 			s.log.Warn("dashboard auth: cross-origin sign-in rejected",
-				"origin", origin, "host", r.Host, "client_ip", s.clientIP(r))
+				"origin", origin,
+				"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"),
+				"host", r.Host, "client_ip", s.clientIP(r))
 		}
 		s.renderLogin(w, r, http.StatusForbidden, "cross-origin sign-in is not allowed")
 		return

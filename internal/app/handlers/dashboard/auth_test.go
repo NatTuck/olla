@@ -459,3 +459,43 @@ func TestLoginPageRenders(t *testing.T) {
 		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
 }
+
+func TestSameOriginNullOrigin(t *testing.T) {
+	// Some browsers (privacy hardening, extensions) report an opaque origin for
+	// their own form post. Sec-Fetch-Site decides, and it is browser-set.
+	mk := func(origin, fetchSite string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, LoginRoute, nil)
+		r.Host = "olla.example.net"
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if fetchSite != "" {
+			r.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		return r
+	}
+
+	allowed := [][2]string{
+		{"null", "same-origin"},
+		{"NULL", "same-origin"},
+		{"null", "none"},
+		{"null", ""}, // no Sec-Fetch-Site: a non-browser client, allowed
+		{"", "same-origin"},
+	}
+	for _, c := range allowed {
+		if !sameOrigin(mk(c[0], c[1])) {
+			t.Errorf("origin=%q sec-fetch-site=%q should be allowed", c[0], c[1])
+		}
+	}
+
+	denied := [][2]string{
+		{"null", "cross-site"},
+		{"null", "same-site"},
+		{"", "cross-site"},
+	}
+	for _, c := range denied {
+		if sameOrigin(mk(c[0], c[1])) {
+			t.Errorf("origin=%q sec-fetch-site=%q should be rejected", c[0], c[1])
+		}
+	}
+}
