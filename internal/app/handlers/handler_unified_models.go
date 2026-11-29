@@ -297,8 +297,15 @@ func (a *Application) unifiedModelByAliasHandler(w http.ResponseWriter, r *http.
 	unifiedRegistry, registrySupported := a.modelRegistry.(*registry.UnifiedMemoryModelRegistry)
 	if registrySupported {
 		if model, err := unifiedRegistry.GetUnifiedModel(ctx, modelAlias); err == nil {
-			a.writeUnifiedModelSummary(ctx, w, model)
-			return
+			// A configured alias wins unless the registry resolves the name to the
+			// id the listing emits for that model. Otherwise a configured alias that
+			// collides with a non-first native alias would be listed as its own
+			// entry but answered with the discovered model.
+			configuredAlias := a.aliasResolver != nil && a.aliasResolver.IsAlias(modelAlias)
+			if !configuredAlias || emittedModelID(model) == modelAlias {
+				a.writeUnifiedModelSummary(ctx, w, model)
+				return
+			}
 		}
 	}
 

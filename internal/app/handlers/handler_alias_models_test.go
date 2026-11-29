@@ -213,6 +213,7 @@ func TestUnifiedModelByAliasHandler_ConfiguredAlias(t *testing.T) {
 	var summary UnifiedModelSummary
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &summary))
 	assert.Equal(t, "fast-flash", summary.ID)
+	assert.True(t, summary.Alias, "the detail response marks the entry as an alias")
 	assert.Equal(t, []string{"typhon-8002"}, summary.Endpoints)
 }
 
@@ -420,4 +421,48 @@ func TestUnifiedModelByAliasHandler_RegistryWinsOverConfiguredAlias(t *testing.T
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &summary))
 	assert.Equal(t, "qwen3-8b", summary.ID)
 	assert.False(t, summary.Alias, "the discovered model wins over the configured alias")
+}
+
+func TestUnifiedModelByAliasHandler_NonFirstNativeAliasKeepsConfiguredEntry(t *testing.T) {
+	t.Parallel()
+	styled := &mockStyledLogger{}
+	ctx := context.Background()
+
+	// Two native names for one model, merged by digest: the unified id is
+	// Qwen/Qwen3-8B and qwen3:8b becomes a non-first alias.
+	vllmEP := aliasTestEndpoint(t, "vllm-1", "http://vllm:8080", domain.ProfileVLLM, domain.StatusHealthy)
+	ollamaEP := aliasTestEndpoint(t, "ollama-1", "http://ollama:11434", domain.ProfileOllama, domain.StatusHealthy)
+	reg := registry.NewUnifiedMemoryModelRegistry(styled, nil, nil, nil)
+	reg.RegisterEndpoint(vllmEP)
+	reg.RegisterEndpoint(ollamaEP)
+	digest := "sha256:qwen3-8b"
+	require.NoError(t, reg.RegisterModelsWithEndpoint(ctx, vllmEP, []*domain.ModelInfo{
+		{Name: "Qwen/Qwen3-8B", Details: &domain.ModelDetails{Digest: &digest}},
+	}))
+	require.NoError(t, reg.RegisterModelsWithEndpoint(ctx, ollamaEP, []*domain.ModelInfo{
+		{Name: "qwen3:8b", Details: &domain.ModelDetails{Digest: &digest}},
+	}))
+	require.Eventually(t, func() bool {
+		models, err := reg.GetUnifiedModels(ctx)
+		return err == nil && len(models) == 1 && len(models[0].Aliases) >= 2
+	}, 5*time.Second, 10*time.Millisecond, "digest merge did not complete")
+
+	// The configured alias name collides with that non-first native alias. The
+	// listing shows the alias entry under qwen3:8b, so the detail must too.
+	app := &Application{
+		modelRegistry: reg,
+		repository:    &mockRepository{endpoints: []*domain.Endpoint{vllmEP, ollamaEP}},
+		aliasResolver: registry.NewAliasResolverWithEndpoints(
+			map[string][]string{"qwen3:8b": {"Qwen/Qwen3-8B"}}, []string{"vllm-1"}, styled),
+		logger: styled,
+	}
+
+	w := httptest.NewRecorder()
+	app.unifiedModelByAliasHandler(w, httptest.NewRequest(http.MethodGet, "/olla/models/qwen3:8b", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var summary UnifiedModelSummary
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &summary))
+	assert.Equal(t, "qwen3:8b", summary.ID)
+	assert.True(t, summary.Alias)
 }

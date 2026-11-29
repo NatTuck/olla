@@ -72,10 +72,7 @@ func (a *Application) aliasModelEntries(ctx context.Context, providerType string
 	if a.aliasResolver == nil || a.repository == nil {
 		return nil
 	}
-	endpoints, err := a.repository.GetAll(ctx)
-	if err != nil {
-		return nil
-	}
+	endpoints := a.allEndpoints(ctx)
 
 	// A provider-scoped listing only offers aliases whose target lives on a
 	// backend of that provider type; otherwise a client would pick an alias the
@@ -147,9 +144,12 @@ func (a *Application) aliasModelEntry(ctx context.Context, aliasName string, end
 
 		// The endpoint's own health decides availability. A pinned alias resolves
 		// without discovery, so the target model's state may be unknown, and a
-		// backend that is down must not be reported as available.
+		// backend that is down must not be reported as available. Strictly healthy,
+		// not merely routable: endpoint selection only hands requests to healthy
+		// endpoints, so a busy or warming backend cannot serve the alias either.
+		healthy := endpoint.Status == domain.StatusHealthy
 		state := domain.ModelStateAvailable
-		if !endpoint.Status.IsRoutable() {
+		if !healthy {
 			state = domain.ModelStateOffline
 		}
 		source := domain.SourceEndpoint{
@@ -166,7 +166,7 @@ func (a *Application) aliasModelEntry(ctx context.Context, aliasName string, end
 		// loaded-endpoint fields stay honest.
 		if known := knownSource(base, endpointURL); known != nil {
 			source.DiskSize = known.DiskSize
-			if endpoint.Status.IsRoutable() {
+			if healthy {
 				source.ModelState = known.GetEffectiveState()
 				source.State = string(source.ModelState)
 				source.LastSeen = known.LastSeen

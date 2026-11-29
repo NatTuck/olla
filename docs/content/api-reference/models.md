@@ -36,7 +36,7 @@ Returns all available models across all configured and healthy endpoints.
 
 Configured [model aliases](../concepts/model-aliases.md) are listed alongside discovered models. The entry's `id` is the alias name and it carries `"alias": true` in the unified and OpenAI formats, so a client can tell an operator-defined name from a discovered model. Its family, capabilities and context length come from the model it targets, and its availability lists the endpoints it can reach.
 
-A provider-scoped listing only includes aliases whose target lives on a backend of that provider type, and an alias name that a discovered model already emits is not listed twice. Aliases are listed whether or not their targets are currently healthy, and each source endpoint carries that backend's real state, so `include_unavailable=true` reports a down target as offline. The `available` filter follows the target's reported state: an alias itself is never reported loaded.
+A provider-scoped listing only includes aliases whose target lives on a backend of that provider type, and an alias name that a discovered model already emits is not listed twice. Aliases are listed whether or not their targets are currently healthy, and each source endpoint carries that backend's real state, so `include_unavailable=true` reports a down target as offline. The `available` filter follows the target's reported state: an alias reports `loaded` only when its target is discovered and loaded on that endpoint, and a mixed alias's other endpoints carry endpoint health only.
 
 ### Request Examples
 
