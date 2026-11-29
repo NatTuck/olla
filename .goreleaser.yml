@@ -174,7 +174,7 @@ checksum:
 archives:
   - files:
       - LICENSE
-      - readme.md
+      - README.md
       # Explicitly include only the config files we want to ship
       - src: config/config.yaml
         dst: config/config.yaml
