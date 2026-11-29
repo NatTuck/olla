@@ -240,7 +240,7 @@ func NewApplication(
 	}
 
 	// Create alias resolver for model name aliasing (nil if no aliases configured)
-	aliasResolver := registry.NewAliasResolver(cfg.ModelAliases, logger)
+	aliasResolver := registry.NewAliasResolverWithEndpoints(cfg.ModelAliases, aliasEndpointNames(cfg), logger)
 	if aliasResolver != nil {
 		logger.Info("Model aliases configured", "alias_count", len(cfg.ModelAliases))
 	}

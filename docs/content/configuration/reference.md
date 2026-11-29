@@ -657,6 +657,10 @@ Define virtual model names that map to platform-specific model names across diff
 
 Each key is the virtual model name clients will use. Each value is a list of actual model names that backends may serve the model under. When a request matches an alias, Olla resolves endpoints for all listed model names and rewrites the request body to the correct name for the selected backend.
 
+A target prefixed with a configured endpoint name and a slash pins routing to that one backend (`typhon-8002/fast-flash`). The prefix is only treated as an endpoint name when it matches one in `discovery.static.endpoints`, so model ids that contain a slash (`BAAI/bge-small-en-v1.5`) stay plain model names.
+
+Aliases are listed as models, marked `"alias": true`, by `/olla/models`, `/olla/models/{alias}`, `/olla/proxy/v1/models`, `/olla/{provider}/v1/models` and `/olla/anthropic/v1/models`.
+
 Example:
 
 ```yaml
@@ -669,10 +673,13 @@ model_aliases:
   my-codegen:
     - "qwen2.5-coder:7b"                     # Ollama
     - qwen2.5-coder-7b-instruct              # LM Studio
+
+  fast-flash:
+    - typhon-8002/fast-flash                 # only the endpoint named typhon-8002
 ```
 
 !!! note
-    Alias names take priority over standard model routing. If no endpoints are found for the alias, Olla falls back to standard routing using the alias name as a regular model name, honouring the configured routing strategy. Under `strict` (the default) an alias whose targets are all unavailable is rejected (`404`/`503`), not proxied to a compatible-but-wrong backend. See [Model Aliases](../concepts/model-aliases.md) for details.
+    Alias names take priority over standard model routing. If no endpoints are found for the alias, Olla falls back to standard routing using the alias name as a regular model name, honouring the configured routing strategy. Under `strict` (the default) an alias whose targets are all unavailable is rejected (`404`/`503`), not proxied to a compatible-but-wrong backend. An alias whose targets all name an endpoint does not fall back at all: if none of those endpoints can serve the request it is rejected (`503`), because falling back would defeat the explicit routing. See [Model Aliases](../concepts/model-aliases.md) for details.
 
 ## Routing Response Headers
 

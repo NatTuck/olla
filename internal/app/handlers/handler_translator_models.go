@@ -114,6 +114,9 @@ func (a *Application) translatorModelsHandler(trans translator.RequestTranslator
 			return
 		}
 
+		// Configured aliases are models too; Claude Code discovers models here.
+		healthyModels = a.withAliases(ctx, healthyModels, "")
+
 		// Cache hit: the model set has not changed since the last build.
 		// GetUnifiedModels + filterModelsByHealth above are still called on every
 		// request so we always have fresh health data for the fingerprint, but the

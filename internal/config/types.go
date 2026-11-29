@@ -21,12 +21,16 @@ type Config struct {
 	// that backends may know. When a request arrives with an alias model name, olla
 	// resolves it to all configured actual model names, finds endpoints that serve any
 	// of them, and rewrites the model name in the request to match the selected backend.
+	// A target prefixed with a configured endpoint name and a slash pins routing to that
+	// one backend; the rest of the target is the model name it knows.
 	// Example:
 	//   model_aliases:
 	//     gpt-oss-120b:
 	//       - gpt-oss:120b
 	//       - gpt-oss-120b-MLX
 	//       - gguf_gpt_oss_120b.gguf
+	//     fast-flash:
+	//       - typhon-8002/fast-flash   # only the endpoint named typhon-8002
 	ModelAliases  map[string][]string `yaml:"model_aliases,omitempty"`
 	Logging       LoggingConfig       `yaml:"logging"`
 	Filename      string              `yaml:"-"`
@@ -769,6 +773,8 @@ func (c *Config) ValidateModelAliases() error {
 		return nil // no aliases configured, nothing to validate
 	}
 
+	endpointNames := c.EndpointNameCounts()
+
 	for aliasName, actualModels := range c.ModelAliases {
 		// Empty alias name
 		if aliasName == "" {
@@ -790,6 +796,19 @@ func (c *Config) ValidateModelAliases() error {
 		for i, modelName := range actualModels {
 			if modelName == "" {
 				return fmt.Errorf("model alias %q has empty model name at position %d", aliasName, i)
+			}
+			// An endpoint-scoped target must name a model, and the endpoint name
+			// must resolve to exactly one backend - otherwise the alias would
+			// route to whichever of two identically named endpoints won a race.
+			if endpoint, model, found := strings.Cut(modelName, "/"); found {
+				if count, known := endpointNames[endpoint]; known {
+					if model == "" {
+						return fmt.Errorf("model alias %q has endpoint-scoped target %q with an empty model name", aliasName, modelName)
+					}
+					if count > 1 {
+						return fmt.Errorf("model alias %q targets endpoint %q, which %d endpoints share; endpoint names must be unique for aliases to route to one backend", aliasName, endpoint, count)
+					}
+				}
 			}
 
 			// Duplicate model names (warning, not a fatal error)

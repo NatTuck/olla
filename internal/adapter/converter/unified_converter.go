@@ -20,6 +20,8 @@ type UnifiedModelData struct {
 	Object  string          `json:"object"`
 	OwnedBy string          `json:"owned_by"`
 	Created int64           `json:"created"`
+	// Alias marks an entry synthesised from a configured model alias.
+	Alias bool `json:"alias,omitempty"`
 }
 
 // OllaExtensions contains Olla-specific model information
@@ -93,6 +95,7 @@ func (c *UnifiedConverter) convertModel(model *domain.UnifiedModel) UnifiedModel
 		Object:  "model",
 		Created: time.Now().Unix(),
 		OwnedBy: "olla",
+		Alias:   model.IsAlias,
 		Olla: &OllaExtensions{
 			Family:           model.Family,
 			Variant:          model.Variant,

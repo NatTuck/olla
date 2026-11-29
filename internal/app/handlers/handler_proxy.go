@@ -971,7 +971,7 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 	aliasName := profile.ModelName
 
 	// resolve the alias to find endpoint → actual model name mapping
-	endpointToModel, err := a.aliasResolver.ResolveEndpoints(ctx, aliasName, a.modelRegistry)
+	endpointToModel, err := a.aliasResolver.ResolveEndpoints(ctx, aliasName, a.modelRegistry, candidates)
 	if err != nil || len(endpointToModel) == 0 {
 		logFields := []any{"alias", aliasName}
 		if err != nil {
@@ -981,6 +981,16 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 		// "Request rejected" line reports it. Warning here would write one line per request.
 		logger.Debug("Model alias resolved to no endpoints, falling back to standard routing",
 			logFields...)
+
+		// An alias whose every target names an endpoint is explicit routing: falling
+		// back to the alias name as a plain model could silently land the request on a
+		// different backend, which is exactly what naming the endpoint was meant to
+		// prevent. Reject instead, with a decision the normal no-endpoints path relays.
+		if a.aliasResolver.EndpointScoped(aliasName) {
+			profile.RoutingDecision = ports.NewRoutingDecision("alias", ports.RoutingActionRejected,
+				fmt.Sprintf("alias %q targets no available endpoint", aliasName))
+			return []*domain.Endpoint{}
+		}
 
 		// fall through to standard routing in case the alias name itself is a known model
 		return a.routeByAliasName(ctx, aliasName, profile, candidates)

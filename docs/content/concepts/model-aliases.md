@@ -18,7 +18,9 @@ keywords: model aliases, model mapping, model name rewriting, cross-platform mod
 >
 > - Aliases are defined at the top level of `config.yaml`
 > - Each alias maps a single virtual name to one or more actual model names
+> - A target can name an endpoint (`typhon-8002/fast-flash`) to pin routing to that one backend
 > - The request body's `"model"` field is automatically rewritten for the selected backend
+> - Aliases appear as models in `/olla/models` and the `/v1/models` listings, marked `"alias": true`
 > - Aliases take priority over standard model routing when both match
 
 ## Overview
@@ -99,6 +101,39 @@ curl http://localhost:40114/v1/chat/completions \
 
 Olla will route to whichever backend has one of the listed models and rewrite `"my-llama"` to the correct name for that backend.
 
+## Routing to a Specific Endpoint
+
+Prefix a target with the name of a configured endpoint and a slash to pin the alias
+to that one backend:
+
+```yaml
+discovery:
+  static:
+    endpoints:
+      - name: typhon-8002
+        url: "http://typhon:8002"
+        type: vllm
+
+model_aliases:
+  fast-flash:
+    - typhon-8002/qwen3-8b   # always the endpoint named typhon-8002
+```
+
+A request for `fast-flash` is sent to `typhon-8002` with the model rewritten to
+`qwen3-8b`, without consulting model discovery. Explicit routing fails closed: if
+`typhon-8002` is unhealthy or outside the provider route the request came through,
+the request is rejected (`503`) rather than served by a different backend. That is
+the point of naming the endpoint.
+
+The endpoint name is whatever comes before the first `/`. Model ids that contain a
+slash keep working as plain model names, so `BAAI/bge-small-en-v1.5` is still a
+model name unless an endpoint happens to be named `BAAI`. Endpoint names referenced
+by aliases must be unique; a target that matches two identically named endpoints is
+a startup error.
+
+Both forms can be mixed in one alias. A target that names an endpoint and one that
+names only a model behave as separate candidates for the same alias.
+
 ## Self-Referencing Aliases
 
 An alias name can also appear in its own list of actual model names. This is useful when the alias name is itself a real model name on one of the backends:
@@ -125,6 +160,26 @@ If the alias resolves to zero endpoints (none of the actual model names are avai
 - **`optimistic`** with `all`: the request is routed to any healthy endpoint.
 
 Olla does not silently proxy an unroutable alias to a compatible-but-wrong backend.
+
+## Aliases in Model Listings
+
+Configured aliases are models as far as clients are concerned, so they are listed by:
+
+- `/olla/models` (the unified and OpenAI-shaped formats; native Ollama and LM Studio listings keep showing native names only)
+- `/olla/models/{alias}` (returns the alias entry)
+- `/olla/proxy/v1/models` and `/olla/{provider}/v1/models`
+- `/olla/anthropic/v1/models`
+
+The entry's id is the alias name and it carries `"alias": true` in the OpenAI and
+unified formats, so a client can tell an operator-defined name from a discovered
+model. Its family, capabilities and context length are taken from the model it
+targets, and its availability lists the endpoints the alias can reach.
+
+A provider-scoped listing only offers aliases whose target lives on a backend of
+that provider type, so a client never picks an alias the route it came from cannot
+serve. An alias whose name a discovered model already emits is not listed twice.
+Aliases are listed whether or not their targets are currently healthy, because they
+are declared configuration rather than discovery.
 
 ## Interaction with Other Features
 

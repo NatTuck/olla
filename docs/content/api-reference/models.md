@@ -30,7 +30,13 @@ Returns all available models across all configured and healthy endpoints.
 | `type` | string | all | Filter by model type (`llm`, `vlm`, `embeddings`, `reranker`, `classifier`) |
 | `capability` | string | all | Legacy filter. `vision`/`multimodal` map to `type=vlm` and `embedding`/`embeddings`/`vector_search` to `type=embeddings`. `chat`/`text_generation`/`completion` is a capability match, not a kind: it returns every model that can chat or generate text, vision models included |
 | `available` | bool | unset | When `true`, return only models reported available right now; when `false`, return only currently unavailable models |
-| `include_unavailable` | bool | `false` | When `true`, include models from endpoints that aren't currently healthy. The response then carries availability metadata per model |
+| `include_unavailable` | bool | `false` | When `true`, include models from endpoints that aren't currently healthy. The response then carries availability metadata per model. Configured aliases are always listed; this only affects discovered models |
+
+### Aliases
+
+Configured [model aliases](../concepts/model-aliases.md) are listed alongside discovered models. The entry's `id` is the alias name and it carries `"alias": true` in the unified and OpenAI formats, so a client can tell an operator-defined name from a discovered model. Its family, capabilities and context length come from the model it targets, and its availability lists the endpoints it can reach.
+
+A provider-scoped listing only includes aliases whose target lives on a backend of that provider type, and an alias name that a discovered model already emits is not listed twice. Aliases are listed whether or not their targets are currently healthy, and each source endpoint carries that backend's real state, so `include_unavailable=true` reports a down target as offline. The `available` filter follows the target's reported state: an alias reports `loaded` only when its target is discovered and loaded on that endpoint, and a mixed alias's other endpoints carry endpoint health only.
 
 ### Request Examples
 
@@ -140,6 +146,13 @@ curl -X GET 'http://localhost:40114/olla/models?include_unavailable=true'
       "permission": [],
       "root": "phi-3-mini",
       "parent": null
+    },
+    {
+      "id": "fast-flash",
+      "object": "model",
+      "created": 1705334400,
+      "owned_by": "olla",
+      "alias": true
     }
   ]
 }

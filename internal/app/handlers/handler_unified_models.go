@@ -32,6 +32,7 @@ type UnifiedModelSummary struct {
 	MaxContextLength *int64             `json:"max_context_length,omitempty"`
 	Availability     *ModelAvailability `json:"availability,omitempty"` // Only included when include_unavailable=true
 	ID               string             `json:"id"`                     // Canonical ID
+	Alias            bool               `json:"alias,omitempty"`        // True for a configured model alias
 	Family           string             `json:"family"`
 	Variant          string             `json:"variant"`
 	Type             string             `json:"type,omitempty"` // llm, vlm, embeddings, reranker, classifier
@@ -101,6 +102,9 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	// A key restricted to some models must not enumerate the rest of the fleet.
+	// Configured aliases join the listing first so the same allowlist applies to
+	// them: a key that may not request an alias must not see it either.
+	unifiedModels = a.withAliases(ctx, unifiedModels, "")
 	unifiedModels = filterModelsForIdentity(ctx, unifiedModels)
 
 	// Get converter for the requested format
@@ -135,9 +139,11 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Note: When include_unavailable=true, the converter already includes
-	// availability info showing endpoint state. The filtering above ensures
-	// only models from healthy endpoints are shown when include_unavailable=false.
+	// Note: with include_unavailable=true the converter reports per-model
+	// availability. With it false, discovered models from unhealthy endpoints were
+	// filtered out above; configured aliases are appended regardless, because they
+	// are declared configuration rather than discovery. Their source endpoints
+	// carry the backend's real state, so a down endpoint is reported offline.
 
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.WriteHeader(http.StatusOK)
@@ -233,6 +239,7 @@ func safeDiskSize(size int64) uint64 {
 func (a *Application) buildUnifiedModelSummary(model *domain.UnifiedModel, endpointNames map[string]string) UnifiedModelSummary {
 	summary := UnifiedModelSummary{
 		ID:               model.ID,
+		Alias:            model.IsAlias,
 		Family:           model.Family,
 		Variant:          model.Variant,
 		Type:             converter.ModelKind(model),
@@ -284,28 +291,61 @@ func (a *Application) unifiedModelByAliasHandler(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Check if registry supports unified models
-	unifiedRegistry, ok := a.modelRegistry.(*registry.UnifiedMemoryModelRegistry)
-	if !ok {
+	// The registry wins over a configured alias of the same name, matching the
+	// listing's dedupe: a discovered model (or one of its native aliases) is the
+	// real thing, and the alias entry is only a view of it.
+	unifiedRegistry, registrySupported := a.modelRegistry.(*registry.UnifiedMemoryModelRegistry)
+	if registrySupported {
+		if model, err := unifiedRegistry.GetUnifiedModel(ctx, modelAlias); err == nil {
+			// A configured alias wins unless the registry resolves the name to the
+			// id the listing emits for that model. Otherwise a configured alias that
+			// collides with a non-first native alias would be listed as its own
+			// entry but answered with the discovered model.
+			configuredAlias := a.aliasResolver != nil && a.aliasResolver.IsAlias(modelAlias)
+			if !configuredAlias || emittedModelID(model) == modelAlias {
+				a.writeUnifiedModelSummary(ctx, w, model)
+				return
+			}
+		}
+	}
+
+	// A configured alias is a model in its own right: synthesise it the same way
+	// the listings do, so /olla/models/{alias} answers for names that only exist
+	// in config.
+	if a.aliasResolver != nil && a.aliasResolver.IsAlias(modelAlias) {
+		if entry := a.aliasModelEntry(ctx, modelAlias, a.allEndpoints(ctx), nil); entry != nil {
+			a.writeUnifiedModelSummary(ctx, w, entry)
+			return
+		}
+	}
+
+	if !registrySupported {
 		http.Error(w, "Unified models not supported", http.StatusNotImplemented)
 		return
 	}
+	http.Error(w, "Model not found", http.StatusNotFound)
+}
 
-	// Get the unified model
-	model, err := unifiedRegistry.GetUnifiedModel(ctx, modelAlias)
-	if err != nil {
-		http.Error(w, "Model not found", http.StatusNotFound)
-		return
+// allEndpoints returns the configured endpoints, or nil when the repository is
+// unavailable or fails. Alias resolution treats nil as "no restriction".
+func (a *Application) allEndpoints(ctx context.Context) []*domain.Endpoint {
+	if a.repository == nil {
+		return nil
 	}
+	endpoints, err := a.repository.GetAll(ctx)
+	if err != nil {
+		return nil
+	}
+	return endpoints
+}
 
-	// Get endpoint names
-	endpoints, _ := a.repository.GetAll(ctx)
+// writeUnifiedModelSummary resolves endpoint names and writes the detail response.
+func (a *Application) writeUnifiedModelSummary(ctx context.Context, w http.ResponseWriter, model *domain.UnifiedModel) {
 	endpointNames := make(map[string]string)
-	for _, ep := range endpoints {
+	for _, ep := range a.allEndpoints(ctx) {
 		endpointNames[ep.URLString] = ep.Name
 	}
 
-	// Build response
 	summary := a.buildUnifiedModelSummary(model, endpointNames)
 
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
