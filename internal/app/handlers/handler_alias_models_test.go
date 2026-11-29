@@ -15,6 +15,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
 )
 
 func aliasTestEndpoint(t *testing.T, name, rawURL, endpointType string, status domain.EndpointStatus) *domain.Endpoint {
@@ -296,4 +297,127 @@ func TestResolveAliasEndpoints_EndpointScopedFailsClosed(t *testing.T) {
 	require.NotNil(t, profile.RoutingDecision)
 	assert.Equal(t, http.StatusServiceUnavailable, profile.RoutingDecision.StatusCode)
 	assert.Equal(t, "alias", profile.RoutingDecision.Strategy)
+}
+
+func TestWithAliases_UnreachableAliasIsNotListed(t *testing.T) {
+	t.Parallel()
+	styled := &mockStyledLogger{}
+
+	app := &Application{
+		// Nothing in the registry serves the target, so the alias cannot route.
+		modelRegistry: &mockSimpleModelRegistry{endpointsForModel: map[string][]string{}},
+		repository: &mockRepository{endpoints: []*domain.Endpoint{
+			aliasTestEndpoint(t, "ollama-1", "http://ollama:11434", domain.ProfileOllama, domain.StatusHealthy),
+		}},
+		aliasResolver: registry.NewAliasResolver(map[string][]string{"ghost": {"missing-model"}}, styled),
+		logger:        styled,
+	}
+
+	assert.Empty(t, app.withAliases(context.Background(), nil, ""))
+}
+
+func TestWithAliases_PinnedAliasOnDownEndpointIsListedOffline(t *testing.T) {
+	t.Parallel()
+	styled := &mockStyledLogger{}
+
+	down := aliasTestEndpoint(t, "typhon-8002", "http://typhon:8002", domain.ProfileVLLM, domain.StatusUnhealthy)
+	app := &Application{
+		modelRegistry: &mockSimpleModelRegistry{endpointsForModel: map[string][]string{}},
+		repository:    &mockRepository{endpoints: []*domain.Endpoint{down}},
+		aliasResolver: registry.NewAliasResolverWithEndpoints(
+			map[string][]string{"fast-flash": {"typhon-8002/fast-flash"}},
+			[]string{"typhon-8002"}, styled),
+		logger: styled,
+	}
+
+	entries := app.withAliases(context.Background(), nil, "")
+	require.Len(t, entries, 1, "a configured alias is listed even when its backend is down")
+	require.Len(t, entries[0].SourceEndpoints, 1)
+	assert.Equal(t, "offline", entries[0].SourceEndpoints[0].State)
+	assert.Equal(t, domain.ModelStateOffline, entries[0].SourceEndpoints[0].ModelState)
+}
+
+func TestWriteNoRoutableEndpoints_PinnedAliasRejection(t *testing.T) {
+	t.Parallel()
+	styled := &mockStyledLogger{}
+
+	other := aliasTestEndpoint(t, "other-8002", "http://other:8002", domain.ProfileVLLM, domain.StatusHealthy)
+	app := &Application{
+		modelRegistry: &mockSimpleModelRegistry{endpointsForModel: map[string][]string{}},
+		aliasResolver: registry.NewAliasResolverWithEndpoints(
+			map[string][]string{"fast-flash": {"typhon-8002/fast-flash"}},
+			[]string{"typhon-8002"}, styled),
+		logger:    styled,
+		rejectLog: newRejectLogs(styled, nil),
+	}
+
+	profile := domain.NewRequestProfile("/v1/chat/completions")
+	profile.ModelName = "fast-flash"
+	app.resolveAliasEndpoints(context.Background(), profile, []*domain.Endpoint{other}, styled)
+
+	pr := &proxyRequest{
+		profile:       profile,
+		requestLogger: styled,
+		model:         "fast-flash",
+		method:        http.MethodPost,
+		path:          "/olla/proxy/v1/chat/completions",
+		stats:         &ports.RequestStats{StartTime: time.Now()},
+	}
+	w := httptest.NewRecorder()
+	app.writeNoRoutableEndpoints(w, httptest.NewRequest(http.MethodPost, "/olla/proxy/v1/chat/completions", nil), pr, "")
+
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Equal(t, "alias", w.Header().Get(constants.HeaderXOllaRoutingStrategy))
+	assert.Equal(t, "rejected", w.Header().Get(constants.HeaderXOllaRoutingDecision))
+	assert.Contains(t, w.Body.String(), "targets no available endpoint")
+}
+
+func TestTranslatorModelsHandler_IncludesAliases(t *testing.T) {
+	t.Parallel()
+	app, _ := aliasFixture(t)
+
+	handler := app.translatorModelsHandler(&mockTranslator{name: "anthropic"})
+	get := func() []byte {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest(http.MethodGet, "/olla/anthropic/v1/models", nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.Bytes()
+	}
+
+	first := get()
+	second := get()
+	assert.Equal(t, string(first), string(second), "the alias entries must keep the listing fingerprint stable")
+
+	var response struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(first, &response))
+
+	ids := make(map[string]bool, len(response.Data))
+	for _, model := range response.Data {
+		ids[model.ID] = true
+	}
+	assert.True(t, ids["fast-flash"], "pinned alias missing from the Anthropic listing")
+	assert.True(t, ids["fast-llama"], "plain alias missing from the Anthropic listing")
+}
+
+func TestUnifiedModelByAliasHandler_RegistryWinsOverConfiguredAlias(t *testing.T) {
+	t.Parallel()
+	app, _ := aliasFixture(t)
+
+	// A self-referencing alias: the name is also a discovered model. The listing
+	// dedupes in favour of the real model, and the detail response must agree.
+	app.aliasResolver = registry.NewAliasResolverWithEndpoints(
+		map[string][]string{"qwen3-8b": {"qwen3-8b"}}, []string{"typhon-8002"}, app.logger)
+
+	w := httptest.NewRecorder()
+	app.unifiedModelByAliasHandler(w, httptest.NewRequest(http.MethodGet, "/olla/models/qwen3-8b", nil))
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var summary UnifiedModelSummary
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &summary))
+	assert.Equal(t, "qwen3-8b", summary.ID)
+	assert.False(t, summary.Alias, "the discovered model wins over the configured alias")
 }

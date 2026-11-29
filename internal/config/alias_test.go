@@ -56,9 +56,6 @@ func TestEndpointNameCounts(t *testing.T) {
 	if _, ok := counts[""]; ok {
 		t.Error("unnamed endpoints must not produce a name entry")
 	}
-	if _, ok := cfg.EndpointNameSet()["typhon-8002"]; !ok {
-		t.Error("expected typhon-8002 in the name set")
-	}
 }
 
 func TestValidateModelAliases_EndpointScoped(t *testing.T) {
@@ -95,15 +92,5 @@ func TestValidateModelAliases_AmbiguousEndpointName(t *testing.T) {
 	err := cfg.ValidateModelAliases()
 	if err == nil || !strings.Contains(err.Error(), "share") {
 		t.Fatalf("expected ambiguous endpoint error, got %v", err)
-	}
-}
-
-func TestValidateModelAliases_WhitespaceTarget(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.ModelAliases = map[string][]string{"fast-flash": {" fast-flash"}}
-
-	err := cfg.ValidateModelAliases()
-	if err == nil || !strings.Contains(err.Error(), "whitespace") {
-		t.Fatalf("expected whitespace error, got %v", err)
 	}
 }

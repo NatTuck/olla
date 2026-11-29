@@ -65,6 +65,15 @@ func NewAliasResolverWithEndpoints(aliases map[string][]string, endpointNames []
 					"model", target.Model)
 				continue
 			}
+			if strings.Contains(raw, "/") {
+				// A slash-bearing target that did not match an endpoint name is a
+				// model id (Qwen/Qwen3-8B) or a mistyped endpoint. Log it at the
+				// default level so the interpretation is visible at startup.
+				logger.Info("Model alias target is a model name, not an endpoint pin",
+					"alias", aliasName,
+					"target", target.Model)
+				continue
+			}
 			logger.Debug("Model alias target parsed",
 				"alias", aliasName,
 				"target", target.String(),
@@ -98,20 +107,6 @@ func (r *AliasResolver) Names() []string {
 // a configured alias.
 func (r *AliasResolver) Targets(aliasName string) []config.AliasTarget {
 	return r.aliases[aliasName]
-}
-
-// GetActualModels returns the list of actual model names for an alias.
-// Returns nil if the model name is not an alias.
-func (r *AliasResolver) GetActualModels(aliasName string) []string {
-	targets := r.aliases[aliasName]
-	if len(targets) == 0 {
-		return nil
-	}
-	models := make([]string, len(targets))
-	for i, target := range targets {
-		models[i] = target.Model
-	}
-	return models
 }
 
 // EndpointScoped reports whether every target of the alias pins a named endpoint.
@@ -156,19 +151,21 @@ func (r *AliasResolver) ResolveEndpoints(
 	// the slice per target. A nil available means "no restriction"; an empty
 	// non-nil slice means nothing is eligible.
 	var byName map[string]*domain.Endpoint
-	var byURL map[string]*domain.Endpoint
+	var byURL map[string]struct{}
 	if available != nil {
-		byURL = make(map[string]*domain.Endpoint, len(available))
+		byURL = make(map[string]struct{}, len(available))
 		byName = make(map[string]*domain.Endpoint, len(available))
 		for _, endpoint := range available {
 			if endpoint == nil {
 				continue
 			}
-			url := endpoint.GetURLString()
-			byURL[url] = endpoint
-			if endpoint.Name != "" {
-				if _, exists := byName[endpoint.Name]; !exists {
-					byName[endpoint.Name] = endpoint
+			byURL[endpoint.GetURLString()] = struct{}{}
+			// Trimmed to match how the configured endpoint names are parsed and
+			// counted, so a name with stray whitespace cannot parse as pinned at
+			// startup and then fail to match at request time.
+			if name := strings.TrimSpace(endpoint.Name); name != "" {
+				if _, exists := byName[name]; !exists {
+					byName[name] = endpoint
 				}
 			}
 		}

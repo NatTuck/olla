@@ -48,23 +48,6 @@ func TestAliasResolver_IsAlias(t *testing.T) {
 	}
 }
 
-func TestAliasResolver_GetActualModels(t *testing.T) {
-	aliases := map[string][]string{
-		"gpt-oss-120b": {"gpt-oss:120b", "gpt-oss-120b-MLX", "gguf_gpt_oss_120b.gguf"},
-	}
-	resolver := NewAliasResolver(aliases, createTestLogger())
-
-	models := resolver.GetActualModels("gpt-oss-120b")
-	if len(models) != 3 {
-		t.Errorf("expected 3 actual models, got %d", len(models))
-	}
-
-	models = resolver.GetActualModels("unknown")
-	if models != nil {
-		t.Error("expected nil for unknown alias")
-	}
-}
-
 func TestAliasResolver_ResolveEndpoints(t *testing.T) {
 	aliases := map[string][]string{
 		"gpt-oss-120b": {"gpt-oss:120b", "gpt-oss-120b-MLX", "gguf_gpt_oss_120b.gguf"},
@@ -301,5 +284,56 @@ func TestAliasResolver_ResolveEndpoints_PlainTargetNarrowedToAvailable(t *testin
 	}
 	if len(endpointToModel) != 1 || endpointToModel["http://ollama:11434"] != "gpt-oss:120b" {
 		t.Errorf("expected only the available endpoint, got %v", endpointToModel)
+	}
+}
+
+func TestAliasResolver_ResolveEndpoints_MixedTargets(t *testing.T) {
+	resolver := NewAliasResolverWithEndpoints(
+		map[string][]string{
+			"mixed": {"typhon-8002/fast-flash", "shared-model"},
+		},
+		[]string{"typhon-8002"},
+		createTestLogger(),
+	)
+	ctx := context.Background()
+
+	reg := NewMemoryModelRegistry(createTestLogger())
+	_ = reg.RegisterModel(ctx, "http://other:8002", &domain.ModelInfo{Name: "shared-model"})
+
+	available := []*domain.Endpoint{
+		testAliasEndpoint("typhon-8002", "http://typhon:8002", domain.ProfileVLLM),
+		testAliasEndpoint("other-8002", "http://other:8002", domain.ProfileVLLM),
+	}
+
+	endpointToModel, err := resolver.ResolveEndpoints(ctx, "mixed", reg, available)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpointToModel["http://typhon:8002"] != "fast-flash" {
+		t.Errorf("pinned target should map its endpoint to fast-flash, got %v", endpointToModel)
+	}
+	if endpointToModel["http://other:8002"] != "shared-model" {
+		t.Errorf("plain target should map the other endpoint to shared-model, got %v", endpointToModel)
+	}
+	if resolver.EndpointScoped("mixed") {
+		t.Error("an alias with a plain target must not be treated as endpoint-scoped")
+	}
+}
+
+func TestAliasResolver_ResolveEndpoints_TrimsEndpointName(t *testing.T) {
+	resolver := NewAliasResolverWithEndpoints(
+		map[string][]string{"fast-flash": {"typhon-8002/fast-flash"}},
+		[]string{"typhon-8002"},
+		createTestLogger(),
+	)
+
+	// A stray space in the endpoint name must not stop the pin from matching.
+	available := []*domain.Endpoint{testAliasEndpoint(" typhon-8002 ", "http://typhon:8002", domain.ProfileVLLM)}
+	endpointToModel, err := resolver.ResolveEndpoints(context.Background(), "fast-flash", NewMemoryModelRegistry(createTestLogger()), available)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpointToModel["http://typhon:8002"] != "fast-flash" {
+		t.Errorf("expected the pin to match a padded endpoint name, got %v", endpointToModel)
 	}
 }

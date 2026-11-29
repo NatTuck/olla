@@ -115,27 +115,25 @@ func (a *Application) aliasModelEntry(ctx context.Context, aliasName string, end
 	}
 
 	targets := a.aliasResolver.Targets(aliasName)
-	entry := &domain.UnifiedModel{
-		ID:              aliasName,
-		IsAlias:         true,
-		LastSeen:        time.Now(),
-		SourceEndpoints: make([]domain.SourceEndpoint, 0, len(endpointToModel)),
-	}
 
 	// Seed the entry from a target the registry knows, so the alias looks like the
-	// model it stands in for (family, capabilities, context window).
+	// model it stands in for: family, capabilities, context window and the kind
+	// that may live only in metadata. The clone's own aliases must not leak
+	// through, because a listing emits the first alias as the model id and that
+	// has to stay the alias name.
 	base := a.aliasBaseModel(ctx, targets)
+	var entry *domain.UnifiedModel
 	if base != nil {
-		entry.Family = base.Family
-		entry.Variant = base.Variant
-		entry.ParameterSize = base.ParameterSize
-		entry.ParameterCount = base.ParameterCount
-		entry.Quantization = base.Quantization
-		entry.Format = base.Format
-		entry.PromptTemplateID = base.PromptTemplateID
-		entry.MaxContextLength = base.MaxContextLength
-		entry.Capabilities = append([]string(nil), base.Capabilities...)
+		entry = base.Clone()
+		entry.Aliases = nil
+	} else {
+		entry = &domain.UnifiedModel{}
 	}
+	entry.ID = aliasName
+	entry.IsAlias = true
+	entry.LastSeen = time.Now()
+	entry.SourceEndpoints = make([]domain.SourceEndpoint, 0, len(endpointToModel))
+	entry.DiskSize = 0
 
 	for endpointURL, modelName := range endpointToModel {
 		endpoint := byURL[endpointURL]
@@ -147,23 +145,31 @@ func (a *Application) aliasModelEntry(ctx context.Context, aliasName string, end
 			continue
 		}
 
+		// The endpoint's own health decides availability. A pinned alias resolves
+		// without discovery, so the target model's state may be unknown, and a
+		// backend that is down must not be reported as available.
+		state := domain.ModelStateAvailable
+		if !endpoint.Status.IsRoutable() {
+			state = domain.ModelStateOffline
+		}
 		source := domain.SourceEndpoint{
 			LastSeen:     time.Now(),
 			EndpointURL:  endpointURL,
 			EndpointName: endpoint.Name,
 			NativeName:   modelName,
 			Platform:     platform,
-			State:        string(domain.ModelStateAvailable),
-			ModelState:   domain.ModelStateAvailable,
+			State:        string(state),
+			ModelState:   state,
 		}
-		// Carry the target's real state when the registry knows it, so the
-		// listing's availability filter and loaded-endpoint fields stay honest.
-		if base != nil {
-			if known := base.GetEndpointByURL(endpointURL); known != nil {
-				source.State = known.State
-				source.ModelState = known.ModelState
+		// When the endpoint is up and the registry knows the model there, carry
+		// the real state (loaded, for instance) so the availability filters and
+		// loaded-endpoint fields stay honest.
+		if known := knownSource(base, endpointURL); known != nil {
+			source.DiskSize = known.DiskSize
+			if endpoint.Status.IsRoutable() {
+				source.ModelState = known.GetEffectiveState()
+				source.State = string(source.ModelState)
 				source.LastSeen = known.LastSeen
-				source.DiskSize = known.DiskSize
 			}
 		}
 		entry.SourceEndpoints = append(entry.SourceEndpoints, source)
@@ -184,6 +190,14 @@ func (a *Application) aliasModelEntry(ctx context.Context, aliasName string, end
 	entry.DiskSize = entry.GetTotalDiskSize()
 
 	return entry
+}
+
+// knownSource returns the base model's view of one endpoint, or nil.
+func knownSource(base *domain.UnifiedModel, endpointURL string) *domain.SourceEndpoint {
+	if base == nil {
+		return nil
+	}
+	return base.GetEndpointByURL(endpointURL)
 }
 
 // aliasBaseModel returns the unified model behind the first alias target the

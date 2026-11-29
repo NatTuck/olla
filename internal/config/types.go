@@ -797,10 +797,6 @@ func (c *Config) ValidateModelAliases() error {
 			if modelName == "" {
 				return fmt.Errorf("model alias %q has empty model name at position %d", aliasName, i)
 			}
-			if strings.TrimSpace(modelName) != modelName {
-				return fmt.Errorf("model alias %q has a target with leading/trailing whitespace at position %d: %q", aliasName, i, modelName)
-			}
-
 			// An endpoint-scoped target must name a model, and the endpoint name
 			// must resolve to exactly one backend - otherwise the alias would
 			// route to whichever of two identically named endpoints won a race.

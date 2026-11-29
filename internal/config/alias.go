@@ -54,13 +54,3 @@ func (c *Config) EndpointNameCounts() map[string]int {
 	}
 	return counts
 }
-
-// EndpointNameSet is EndpointNameCounts reduced to the names themselves.
-func (c *Config) EndpointNameSet() map[string]struct{} {
-	counts := c.EndpointNameCounts()
-	names := make(map[string]struct{}, len(counts))
-	for name := range counts {
-		names[name] = struct{}{}
-	}
-	return names
-}
