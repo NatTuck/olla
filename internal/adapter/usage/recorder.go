@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -253,7 +252,7 @@ func (r *jsonlRecorder) Close() error {
 func (r *jsonlRecorder) openDay(day string) error {
 	path := filepath.Join(r.opts.Dir, rawFileName(day))
 	// O_NOFOLLOW: never append through a symlink planted in the usage directory.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|oNoFollow, 0o600)
 	if err != nil {
 		return fmt.Errorf("usage: open %s: %w", path, err)
 	}
