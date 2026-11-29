@@ -28,6 +28,10 @@ type UnifiedModel struct {
 	Capabilities     []string               `json:"capabilities"`                 // Inferred capabilities (chat, completion, vision)
 	ParameterCount   int64                  `json:"parameter_count"`              // Actual parameter count for sorting
 	DiskSize         int64                  `json:"disk_size"`                    // Total disk size across all endpoints
+	// IsAlias marks an entry synthesised from a configured model alias rather
+	// than discovered from a backend. Listings emit the marker so clients can
+	// tell an operator-defined name from a real model.
+	IsAlias bool `json:"alias,omitempty"`
 }
 
 // SourceEndpoint represents where a unified model is available

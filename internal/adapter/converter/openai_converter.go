@@ -24,6 +24,10 @@ type OpenAIModelData struct {
 	Object      string `json:"object"`
 	OwnedBy     string `json:"owned_by"`
 	Created     int64  `json:"created"`
+	// Alias marks an entry synthesised from a configured model alias. Clients
+	// ignore unknown fields, so the marker costs nothing on the wire and lets
+	// a caller tell an operator-defined name from a discovered model.
+	Alias bool `json:"alias,omitempty"`
 }
 
 // OpenAIConverter converts models to OpenAI-compatible format
@@ -71,5 +75,6 @@ func (c *OpenAIConverter) convertModel(model *domain.UnifiedModel) OpenAIModelDa
 		Created:     time.Now().Unix(),
 		OwnedBy:     "olla",
 		MaxModelLen: model.MaxContextLength,
+		Alias:       model.IsAlias,
 	}
 }

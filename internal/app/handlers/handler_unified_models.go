@@ -101,6 +101,9 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	// A key restricted to some models must not enumerate the rest of the fleet.
+	// Configured aliases join the listing first so the same allowlist applies to
+	// them: a key that may not request an alias must not see it either.
+	unifiedModels = a.withAliases(ctx, unifiedModels, "")
 	unifiedModels = filterModelsForIdentity(ctx, unifiedModels)
 
 	// Get converter for the requested format
@@ -282,6 +285,24 @@ func (a *Application) unifiedModelByAliasHandler(w http.ResponseWriter, r *http.
 	if modelAlias == "" || strings.HasSuffix(modelAlias, "/") {
 		http.Error(w, "Model ID or alias required", http.StatusBadRequest)
 		return
+	}
+
+	// A configured alias is a model in its own right: resolve it the same way the
+	// listings build it, so /olla/models/{alias} answers for names that only exist
+	// in config.
+	if a.aliasResolver != nil && a.aliasResolver.IsAlias(modelAlias) {
+		endpoints, _ := a.repository.GetAll(ctx)
+		endpointNames := make(map[string]string, len(endpoints))
+		for _, ep := range endpoints {
+			endpointNames[ep.URLString] = ep.Name
+		}
+		if entry := a.aliasModelEntry(ctx, modelAlias, endpoints, nil); entry != nil {
+			summary := a.buildUnifiedModelSummary(entry, endpointNames)
+			w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(summary)
+			return
+		}
 	}
 
 	// Check if registry supports unified models

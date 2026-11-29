@@ -241,6 +241,11 @@ func (a *Application) getProviderModels(ctx context.Context, providerType string
 		return nil, fmt.Errorf("failed to filter models by provider: %w", err)
 	}
 
+	// Configured aliases are models too: a client discovering models from this
+	// listing must see the names it is allowed to send. Scoped to the same
+	// provider so a listing never offers an alias this route cannot reach.
+	providerModels = a.withAliases(ctx, providerModels, providerType)
+
 	// A key with a model allowlist sees only its own models. Without this the
 	// catalogue is a tenant-to-tenant map of the fleet.
 	return filterModelsForIdentity(ctx, providerModels), nil

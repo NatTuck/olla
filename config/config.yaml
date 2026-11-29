@@ -307,10 +307,18 @@ dashboard:
 # Model aliases allow mapping a single virtual model name to multiple actual model names
 # across different backends. When a request arrives with an alias, olla finds endpoints
 # serving any of the listed actual models and rewrites the model name in the request to
-# match what the selected backend expects.
+# match what the selected backend expects. Aliases are also listed as models, marked
+# "alias": true, by /olla/models and the /v1/models listings.
+#
+# A target prefixed with a configured endpoint name pins routing to that one backend:
+# "typhon-8002/fast-flash" always goes to the endpoint named typhon-8002, and the request
+# body is rewritten to "fast-flash". Model ids that contain a slash (BAAI/bge-...) stay
+# plain model names unless their first segment is a configured endpoint name.
 # Example:
 #   model_aliases:
 #     gpt-oss-120b:             # The alias name used in API requests
 #       - gpt-oss:120b          # Ollama format
 #       - gpt-oss-120b-MLX      # LM Studio MLX format
 #       - gguf_gpt_oss_120b.gguf  # llamacpp GGUF file
+#     fast-flash:
+#       - typhon-8002/fast-flash  # only the endpoint named typhon-8002
