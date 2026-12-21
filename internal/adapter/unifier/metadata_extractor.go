@@ -237,46 +237,7 @@ func inferCapabilitiesFromMetadata(modelType, modelName string, contextLength in
 				}
 			}
 		}
-		// Read the preserved upstream object so backends that declare
-		// capabilities/modalities outrank name patterns. This is what keeps a
-		// multimodal model whose name lacks a keyword from being advertised as
-		// text-only, and lets tool/reasoning hosts be routed by declaration.
-		upstream := domain.UpstreamObject(metadata)
-		if upstream == nil {
-			upstream = metadata
-		}
-		if domain.DeclaredVision(metadata) {
-			capabilities["vision"] = true
-			capabilities["multimodal"] = true
-			capabilities["image-understanding"] = true
-		}
-		if truthy(upstream["supports_function_calling"]) || truthy(upstream["supports_tools"]) || truthy(upstream["supports_tool_calling"]) {
-			capabilities["function_calling"] = true
-		}
-		if truthy(upstream["supports_reasoning"]) || truthy(upstream["supports_reasoning_effort"]) {
-			capabilities["reasoning"] = true
-		}
-		// Map the preserved upstream object's declared capabilities into Olla's
-		// vocabulary. The top-level metadata["capabilities"] copy above stays
-		// verbatim for callers that already pass Olla-shaped capabilities.
-		if raw := domain.UpstreamObject(metadata); raw != nil {
-			if caps, ok := raw["capabilities"].([]interface{}); ok {
-				for _, cap := range caps {
-					if capStr, ok := cap.(string); ok {
-						for _, mapped := range mapUpstreamCapability(capStr) {
-							capabilities[mapped] = true
-						}
-					}
-				}
-			}
-		}
-		// A backend that declares output modalities without text (a TTS-only
-		// or decision model) is not a text generator, so drop the default tag.
-		if outs := domain.OutputModalities(metadata); len(outs) > 0 && !containsFold(outs, "text") {
-			delete(capabilities, "text-generation")
-			delete(capabilities, "chat")
-			delete(capabilities, "completion")
-		}
+		applyDeclaredUpstreamCapabilities(capabilities, metadata)
 	}
 
 	result := make([]string, 0, len(capabilities))
@@ -285,6 +246,50 @@ func inferCapabilitiesFromMetadata(modelType, modelName string, contextLength in
 	}
 
 	return result
+}
+
+// applyDeclaredUpstreamCapabilities reads the preserved upstream object so
+// backends that declare capabilities/modalities outrank name patterns. This is
+// what keeps a multimodal model whose name lacks a keyword from being
+// advertised as text-only, and lets tool/reasoning hosts be routed by
+// declaration.
+func applyDeclaredUpstreamCapabilities(capabilities map[string]bool, metadata map[string]interface{}) {
+	upstream := domain.UpstreamObject(metadata)
+	if upstream == nil {
+		upstream = metadata
+	}
+	if domain.DeclaredVision(metadata) {
+		capabilities["vision"] = true
+		capabilities["multimodal"] = true
+		capabilities["image-understanding"] = true
+	}
+	if truthy(upstream["supports_function_calling"]) || truthy(upstream["supports_tools"]) || truthy(upstream["supports_tool_calling"]) {
+		capabilities["function_calling"] = true
+	}
+	if truthy(upstream["supports_reasoning"]) || truthy(upstream["supports_reasoning_effort"]) {
+		capabilities["reasoning"] = true
+	}
+	// Map the preserved upstream object's declared capabilities into Olla's
+	// vocabulary. The top-level metadata["capabilities"] copy stays verbatim
+	// for callers that already pass Olla-shaped capabilities.
+	if raw := domain.UpstreamObject(metadata); raw != nil {
+		if caps, ok := raw["capabilities"].([]interface{}); ok {
+			for _, c := range caps {
+				if capStr, ok := c.(string); ok {
+					for _, mapped := range mapUpstreamCapability(capStr) {
+						capabilities[mapped] = true
+					}
+				}
+			}
+		}
+	}
+	// A backend that declares output modalities without text (a TTS-only or
+	// decision model) is not a text generator, so drop the default tag.
+	if outs := domain.OutputModalities(metadata); len(outs) > 0 && !containsFold(outs, "text") {
+		delete(capabilities, "text-generation")
+		delete(capabilities, "chat")
+		delete(capabilities, "completion")
+	}
 }
 
 // upstreamCapabilityMap maps a backend-declared capability string into Olla's
@@ -309,8 +314,8 @@ var upstreamCapabilityMap = map[string][]string{
 	"code":                {"code-generation"},
 }
 
-func mapUpstreamCapability(cap string) []string {
-	return upstreamCapabilityMap[strings.ToLower(strings.TrimSpace(cap))]
+func mapUpstreamCapability(name string) []string {
+	return upstreamCapabilityMap[strings.ToLower(strings.TrimSpace(name))]
 }
 
 func containsFold(list []string, want string) bool {
