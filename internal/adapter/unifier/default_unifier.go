@@ -476,6 +476,11 @@ func (u *DefaultUnifier) applyModelInfo(model *Model, info *domain.ModelInfo) {
 	if !info.LastSeen.IsZero() {
 		model.Metadata["last_seen"] = info.LastSeen.Format(time.RFC3339)
 	}
+	if len(info.Metadata) > 0 {
+		// Preserve the complete upstream model object. Known fields are read
+		// from it; unknown ones stay available to clients and future code.
+		model.Metadata["upstream"] = info.Metadata
+	}
 }
 
 func (u *DefaultUnifier) UnifyModel(ctx context.Context, sourceModel *domain.ModelInfo, endpoint *domain.Endpoint) (*domain.UnifiedModel, error) {

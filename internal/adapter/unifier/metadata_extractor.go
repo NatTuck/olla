@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 // fallbackConfig caches the error-path default so a run of LoadModelConfig
@@ -235,6 +237,7 @@ func inferCapabilitiesFromMetadata(modelType, modelName string, contextLength in
 				}
 			}
 		}
+		applyDeclaredUpstreamCapabilities(capabilities, metadata)
 	}
 
 	result := make([]string, 0, len(capabilities))
@@ -243,6 +246,98 @@ func inferCapabilitiesFromMetadata(modelType, modelName string, contextLength in
 	}
 
 	return result
+}
+
+// applyDeclaredUpstreamCapabilities reads the preserved upstream object so
+// backends that declare capabilities/modalities outrank name patterns. This is
+// what keeps a multimodal model whose name lacks a keyword from being
+// advertised as text-only, and lets tool/reasoning hosts be routed by
+// declaration.
+func applyDeclaredUpstreamCapabilities(capabilities map[string]bool, metadata map[string]interface{}) {
+	upstream := domain.UpstreamObject(metadata)
+	if upstream == nil {
+		upstream = metadata
+	}
+	if domain.DeclaredVision(metadata) {
+		capabilities["vision"] = true
+		capabilities["multimodal"] = true
+		capabilities["image-understanding"] = true
+	}
+	if truthy(upstream["supports_function_calling"]) || truthy(upstream["supports_tools"]) || truthy(upstream["supports_tool_calling"]) {
+		capabilities["function_calling"] = true
+	}
+	if truthy(upstream["supports_reasoning"]) || truthy(upstream["supports_reasoning_effort"]) {
+		capabilities["reasoning"] = true
+	}
+	// Map the preserved upstream object's declared capabilities into Olla's
+	// vocabulary. The top-level metadata["capabilities"] copy stays verbatim
+	// for callers that already pass Olla-shaped capabilities.
+	if raw := domain.UpstreamObject(metadata); raw != nil {
+		if caps, ok := raw["capabilities"].([]interface{}); ok {
+			for _, c := range caps {
+				if capStr, ok := c.(string); ok {
+					for _, mapped := range mapUpstreamCapability(capStr) {
+						capabilities[mapped] = true
+					}
+				}
+			}
+		}
+	}
+	// A backend that declares output modalities without text (a TTS-only or
+	// decision model) is not a text generator, so drop the default tag.
+	if outs := domain.OutputModalities(metadata); len(outs) > 0 && !containsFold(outs, "text") {
+		delete(capabilities, "text-generation")
+		delete(capabilities, "chat")
+		delete(capabilities, "completion")
+	}
+}
+
+// upstreamCapabilityMap maps a backend-declared capability string into Olla's
+// capability vocabulary. Unknown strings are dropped rather than copied, so a
+// backend's private vocabulary does not leak into the catalogue.
+var upstreamCapabilityMap = map[string][]string{
+	"vision":              {"vision", "multimodal", "image-understanding"},
+	"image":               {"vision", "multimodal", "image-understanding"},
+	"image-understanding": {"vision", "multimodal", "image-understanding"},
+	"multimodal":          {"multimodal"},
+	"completion":          {"completion"},
+	"chat":                {"chat"},
+	"tools":               {"function_calling"},
+	"tool":                {"function_calling"},
+	"function_calling":    {"function_calling"},
+	"function-calling":    {"function_calling"},
+	"reasoning":           {"reasoning"},
+	"embedding":           {"embeddings"},
+	"embeddings":          {"embeddings"},
+	"rerank":              {"rerank"},
+	"classification":      {"classification"},
+	"code":                {"code-generation"},
+}
+
+func mapUpstreamCapability(name string) []string {
+	return upstreamCapabilityMap[strings.ToLower(strings.TrimSpace(name))]
+}
+
+func containsFold(list []string, want string) bool {
+	for _, item := range list {
+		if strings.EqualFold(item, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// truthy reports whether a decoded JSON value is a positive capability flag.
+func truthy(v interface{}) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(t, "true") || strings.EqualFold(t, "yes")
+	case float64:
+		return t != 0
+	}
+	return false
 }
 
 // extractFamilyAndVariant extracts family and variant from model name

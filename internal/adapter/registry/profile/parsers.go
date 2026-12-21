@@ -59,6 +59,7 @@ func (p *ollamaParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 	}
 
 	models := make([]*domain.ModelInfo, 0, len(response.Models))
+	rawModels := rawModelObjects(data, "models", "name")
 	now := time.Now()
 
 	for _, ollamaModel := range response.Models {
@@ -69,6 +70,7 @@ func (p *ollamaParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 		modelInfo := &domain.ModelInfo{
 			Name:     ollamaModel.Name,
 			LastSeen: now,
+			Metadata: rawModels[ollamaModel.Name],
 		}
 
 		if ollamaModel.Size != nil {
@@ -196,6 +198,7 @@ func (p *lmStudioParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 	}
 
 	models := make([]*domain.ModelInfo, 0, len(response.Data))
+	rawModels := rawModelObjects(data, "data", "id")
 	now := time.Now()
 
 	for _, model := range response.Data {
@@ -207,6 +210,7 @@ func (p *lmStudioParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 			Name:     model.ID,
 			Type:     model.Object, // "model" from the response
 			LastSeen: now,
+			Metadata: rawModels[model.ID],
 		}
 
 		// Extract any available metadata from the model
@@ -274,6 +278,7 @@ func (p *openAIParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 	}
 
 	models := make([]*domain.ModelInfo, 0, len(response.Data))
+	rawModels := rawModelObjects(data, "data", "id")
 	now := time.Now()
 
 	for _, model := range response.Data {
@@ -285,6 +290,7 @@ func (p *openAIParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 			Name:     model.ID,
 			Type:     model.Object, // always "model" in openai responses
 			LastSeen: now,
+			Metadata: rawModels[model.ID],
 		}
 
 		// openai is stingy with metadata, but some compatible backends (e.g. oMLX)

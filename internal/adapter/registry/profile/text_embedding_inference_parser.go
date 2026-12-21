@@ -67,6 +67,9 @@ func (p *textEmbeddingInferenceParser) Parse(data []byte) ([]*domain.ModelInfo, 
 		modelInfo.Type = kind
 		modelInfo.Details = &domain.ModelDetails{Type: &kind}
 	}
+	// /info is already the full upstream object; keep it so capabilities
+	// and future fields reach the unifier and catalogue.
+	modelInfo.Metadata = rawObject(data)
 
 	return []*domain.ModelInfo{modelInfo}, nil
 }

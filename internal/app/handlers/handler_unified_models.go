@@ -45,7 +45,13 @@ type UnifiedModelSummary struct {
 	Endpoints        []string           `json:"endpoints"`        // Endpoint names only
 	LoadedEndpoints  []string           `json:"loaded_endpoints"` // Where model is loaded (names only)
 	Capabilities     []string           `json:"capabilities"`
-	ParameterCount   int64              `json:"parameter_count"`
+	// Declared upstream modalities and reasoning levels, preserved so clients
+	// can see capabilities the backend advertised without re-probing.
+	InputModalities  []string       `json:"input_modalities,omitempty"`
+	OutputModalities []string       `json:"output_modalities,omitempty"`
+	ThinkingLevels   []string       `json:"thinking_levels,omitempty"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
+	ParameterCount   int64          `json:"parameter_count"`
 }
 
 // UnifiedModelResponse represents the full unified models API response
@@ -235,6 +241,16 @@ func safeDiskSize(size int64) uint64 {
 	return uint64(size)
 }
 
+// preservedMetadata returns the upstream metadata map safe to expose to
+// clients: Olla's internal bookkeeping keys are dropped and the preserved
+// upstream object is stripped of host paths and credentials.
+func preservedMetadata(model *domain.UnifiedModel) map[string]any {
+	if model == nil {
+		return nil
+	}
+	return domain.SanitizedMetadata(model.Metadata)
+}
+
 // buildUnifiedModelSummary converts a UnifiedModel to API summary format
 func (a *Application) buildUnifiedModelSummary(model *domain.UnifiedModel, endpointNames map[string]string) UnifiedModelSummary {
 	summary := UnifiedModelSummary{
@@ -254,6 +270,10 @@ func (a *Application) buildUnifiedModelSummary(model *domain.UnifiedModel, endpo
 		LastSeen:         format.TimeAgo(model.LastSeen),
 		Endpoints:        make([]string, 0, len(model.SourceEndpoints)),
 		LoadedEndpoints:  make([]string, 0),
+		InputModalities:  domain.InputModalities(model.Metadata),
+		OutputModalities: domain.OutputModalities(model.Metadata),
+		ThinkingLevels:   domain.ThinkingLevels(model.Metadata),
+		Metadata:         preservedMetadata(model),
 	}
 
 	// Process endpoints

@@ -22,6 +22,11 @@ type UnifiedModelData struct {
 	Created int64           `json:"created"`
 	// Alias marks an entry synthesised from a configured model alias.
 	Alias bool `json:"alias,omitempty"`
+	// Declared modalities and reasoning levels are mirrored at the top level
+	// because OpenAI-compatible clients read those keys directly.
+	InputModalities  []string `json:"input_modalities,omitempty"`
+	OutputModalities []string `json:"output_modalities,omitempty"`
+	ThinkingLevels   []string `json:"thinking_levels,omitempty"`
 }
 
 // OllaExtensions contains Olla-specific model information
@@ -36,6 +41,10 @@ type OllaExtensions struct {
 	Aliases          []string         `json:"aliases"`
 	Availability     []EndpointStatus `json:"availability"`
 	Capabilities     []string         `json:"capabilities"`
+	InputModalities  []string         `json:"input_modalities,omitempty"`
+	OutputModalities []string         `json:"output_modalities,omitempty"`
+	ThinkingLevels   []string         `json:"thinking_levels,omitempty"`
+	Metadata         map[string]any   `json:"metadata,omitempty"`
 }
 
 // EndpointStatus represents model availability on an endpoint
@@ -91,11 +100,14 @@ func (c *UnifiedConverter) convertModel(model *domain.UnifiedModel) UnifiedModel
 	}
 
 	return UnifiedModelData{
-		ID:      modelID,
-		Object:  "model",
-		Created: time.Now().Unix(),
-		OwnedBy: "olla",
-		Alias:   model.IsAlias,
+		ID:               modelID,
+		Object:           "model",
+		Created:          time.Now().Unix(),
+		OwnedBy:          "olla",
+		Alias:            model.IsAlias,
+		InputModalities:  declaredInputModalities(model),
+		OutputModalities: declaredOutputModalities(model),
+		ThinkingLevels:   declaredThinkingLevels(model),
 		Olla: &OllaExtensions{
 			Family:           model.Family,
 			Variant:          model.Variant,
@@ -107,8 +119,43 @@ func (c *UnifiedConverter) convertModel(model *domain.UnifiedModel) UnifiedModel
 			Capabilities:     model.Capabilities,
 			MaxContextLength: model.MaxContextLength,
 			PromptTemplateID: model.PromptTemplateID,
+			InputModalities:  declaredInputModalities(model),
+			OutputModalities: declaredOutputModalities(model),
+			ThinkingLevels:   declaredThinkingLevels(model),
+			Metadata:         preservedMetadata(model),
 		},
 	}
+}
+
+func declaredInputModalities(model *domain.UnifiedModel) []string {
+	if model == nil {
+		return nil
+	}
+	return domain.InputModalities(model.Metadata)
+}
+
+func declaredOutputModalities(model *domain.UnifiedModel) []string {
+	if model == nil {
+		return nil
+	}
+	return domain.OutputModalities(model.Metadata)
+}
+
+func declaredThinkingLevels(model *domain.UnifiedModel) []string {
+	if model == nil {
+		return nil
+	}
+	return domain.ThinkingLevels(model.Metadata)
+}
+
+// preservedMetadata returns the upstream metadata map safe to expose to
+// clients: Olla's internal bookkeeping keys are dropped and the preserved
+// upstream object is stripped of host paths and credentials.
+func preservedMetadata(model *domain.UnifiedModel) map[string]any {
+	if model == nil {
+		return nil
+	}
+	return domain.SanitizedMetadata(model.Metadata)
 }
 
 // filterModels applies the specified filters to the models
