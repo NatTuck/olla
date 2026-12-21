@@ -20,6 +20,7 @@ func (p *sglangParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 	}
 
 	models := make([]*domain.ModelInfo, 0, len(response.Data))
+	rawModels := rawModelObjects(data, "data", "id")
 	now := time.Now()
 
 	for _, model := range response.Data {
@@ -30,6 +31,7 @@ func (p *sglangParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 		modelInfo := &domain.ModelInfo{
 			Name:     model.ID,
 			LastSeen: now,
+			Metadata: rawModels[model.ID],
 		}
 
 		// SGLang provides richer metadata than standard OpenAI

@@ -30,12 +30,17 @@ type ModelDetails struct {
 }
 
 type ModelInfo struct {
-	LastSeen    time.Time     `json:"last_seen"`
-	Details     *ModelDetails `json:"details,omitempty"`
-	Name        string        `json:"name"`
-	Type        string        `json:"type,omitempty"`
-	Description string        `json:"description,omitempty"`
-	Size        int64         `json:"size,omitempty"` // Disk size in bytes
+	LastSeen time.Time `json:"last_seen"`
+	// Metadata is the complete upstream model object decoded during discovery.
+	// Parsers copy known fields into Details but keep the original map here so
+	// capability inference and the catalogue API can see upstream-only fields
+	// (supports_vision, input_modalities, thinking_levels, ...).
+	Metadata    map[string]any `json:"metadata,omitempty"`
+	Details     *ModelDetails  `json:"details,omitempty"`
+	Name        string         `json:"name"`
+	Type        string         `json:"type,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Size        int64          `json:"size,omitempty"` // Disk size in bytes
 }
 
 // genericModelTypes are values backends put in a top-level type field to mark

@@ -28,6 +28,10 @@ type OpenAIModelData struct {
 	// ignore unknown fields, so the marker costs nothing on the wire and lets
 	// a caller tell an operator-defined name from a discovered model.
 	Alias bool `json:"alias,omitempty"`
+	// Declared upstream modalities and reasoning levels, when the backend
+	// reported them, so OpenAI-compatible readers can discover them.
+	InputModalities []string `json:"input_modalities,omitempty"`
+	ThinkingLevels  []string `json:"thinking_levels,omitempty"`
 }
 
 // OpenAIConverter converts models to OpenAI-compatible format
@@ -70,11 +74,13 @@ func (c *OpenAIConverter) convertModel(model *domain.UnifiedModel) OpenAIModelDa
 	}
 
 	return OpenAIModelData{
-		ID:          modelID,
-		Object:      "model",
-		Created:     time.Now().Unix(),
-		OwnedBy:     "olla",
-		MaxModelLen: model.MaxContextLength,
-		Alias:       model.IsAlias,
+		ID:              modelID,
+		Object:          "model",
+		Created:         time.Now().Unix(),
+		OwnedBy:         "olla",
+		MaxModelLen:     model.MaxContextLength,
+		Alias:           model.IsAlias,
+		InputModalities: domain.InputModalities(model.Metadata),
+		ThinkingLevels:  domain.ThinkingLevels(model.Metadata),
 	}
 }
